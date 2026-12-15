@@ -1,4 +1,4 @@
-//! Calculadora Rust: aplicación gráfica multiplataforma.
+//! RustyCalculator: aplicación gráfica multiplataforma.
 //!
 //! - [`app`]: interfaz gráfica (ventana, botones, teclado, historial).
 //! - [`parser`]: análisis de la expresión escrita en pantalla.
@@ -22,7 +22,7 @@ pub fn run() {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([430.0, 680.0])
             .with_min_inner_size([340.0, 520.0])
-            .with_title("Calculadora Rust")
+            .with_title("RustyCalculator")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
                     .expect("assets/icon.png debe ser un PNG válido"),
@@ -31,7 +31,7 @@ pub fn run() {
     };
 
     let resultado = eframe::run_native(
-        "Calculadora Rust",
+        "RustyCalculator",
         opciones,
         Box::new(|cc| Ok(Box::new(app::CalculadoraApp::new(cc)))),
     );
@@ -53,12 +53,12 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
 
     let opciones = eframe::NativeOptions {
         android_app: Some(app),
-        viewport: eframe::egui::ViewportBuilder::default().with_title("Calculadora Rust"),
+        viewport: eframe::egui::ViewportBuilder::default().with_title("RustyCalculator"),
         ..Default::default()
     };
 
     if let Err(error) = eframe::run_native(
-        "Calculadora Rust",
+        "RustyCalculator",
         opciones,
         Box::new(|cc| Ok(Box::new(app::CalculadoraApp::new(cc)))),
     ) {

@@ -51,12 +51,12 @@ jobs:
         run: cargo build --release --locked
 
       - name: Empaquetar .exe
-        run: Compress-Archive -Path target/release/calculadora_rust.exe -DestinationPath calculadora_rust-windows-x64.zip
+        run: Copy-Item target/release/rustycalculator.exe RustyCalculator-windows-x64.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: calculadora_rust-windows-x64
-          path: calculadora_rust-windows-x64.zip
+          name: RustyCalculator-windows-x64
+          path: RustyCalculator-windows-x64.exe
 
   build-linux:
     name: Build Linux
@@ -75,18 +75,15 @@ jobs:
       - name: Compilar release
         run: cargo build --release --locked
 
-      - name: Empaquetar binario + .desktop + icono
+      - name: Empaquetar binario
         run: |
-          mkdir -p dist-linux
-          cp target/release/calculadora_rust dist-linux/
-          cp packaging/linux/calculadora_rust.desktop dist-linux/
-          cp assets/icon.png dist-linux/calculadora_rust.png
-          tar czf calculadora_rust-linux-x64.tar.gz -C dist-linux .
+          cp target/release/rustycalculator RustyCalculator-linux-x64
+          chmod +x RustyCalculator-linux-x64
 
       - uses: actions/upload-artifact@v4
         with:
-          name: calculadora_rust-linux-x64
-          path: calculadora_rust-linux-x64.tar.gz
+          name: RustyCalculator-linux-x64
+          path: RustyCalculator-linux-x64
 
   build-macos:
     name: Build macOS (.app)
@@ -99,16 +96,16 @@ jobs:
       - name: Compilar release
         run: cargo build --release --locked
 
-      - name: Crear Calculadora Rust.app
+      - name: Crear RustyCalculator.app
         run: |
           chmod +x packaging/macos/build_app.sh
           bash packaging/macos/build_app.sh
-          ditto -c -k --keepParent "Calculadora Rust.app" calculadora_rust-macos-arm64.zip
+          hdiutil create -volname "RustyCalculator" -srcfolder "RustyCalculator.app" -ov -format UDZO "RustyCalculator-macos-arm64.dmg"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: calculadora_rust-macos-arm64
-          path: calculadora_rust-macos-arm64.zip
+          name: RustyCalculator-macos-arm64
+          path: RustyCalculator-macos-arm64.dmg
 
   build-android:
     name: Build Android (.apk)
@@ -169,8 +166,8 @@ jobs:
           export PATH="$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           cargo apk build --lib --release
 
-      # cargo-apk deja el APK final firmado (calculadora_rust.apk) junto al
-      # intermedio sin alinear (calculadora_rust-unaligned.apk). Hay que tomar
+      # cargo-apk deja el APK final firmado (rustycalculator.apk) junto al
+      # intermedio sin alinear (rustycalculator-unaligned.apk). Hay que tomar
       # el final, no el primero que encuentre find.
       - name: Firmar APK de depuración si viene sin firmar
         run: |
@@ -180,8 +177,8 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           APK="$(find target -name '*.apk' ! -name '*unaligned.apk' ! -name '*unsigned.apk' | head -n 1)"
           test -n "$APK"
-          cp "$APK" dist-android/calculadora_rust-android-arm64.apk
-          if ! "$BT/apksigner" verify dist-android/calculadora_rust-android-arm64.apk; then
+          cp "$APK" dist-android/RustyCalculator-android-arm64.apk
+          if ! "$BT/apksigner" verify dist-android/RustyCalculator-android-arm64.apk; then
             echo "APK sin firma valida ($APK): se firma con clave de depuración"
             if [ ! -f "$RUNNER_TEMP/debug.keystore" ]; then
               keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
@@ -192,15 +189,15 @@ jobs:
             "$BT/zipalign" -f 4 "$APK" dist-android/aligned.apk
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" \
               --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
-              --out dist-android/calculadora_rust-android-arm64.apk dist-android/aligned.apk
+              --out dist-android/RustyCalculator-android-arm64.apk dist-android/aligned.apk
           fi
-          "$BT/apksigner" verify dist-android/calculadora_rust-android-arm64.apk
+          "$BT/apksigner" verify dist-android/RustyCalculator-android-arm64.apk
           ls -lh dist-android/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: calculadora_rust-android-arm64
-          path: dist-android/calculadora_rust-android-arm64.apk
+          name: RustyCalculator-android-arm64
+          path: dist-android/RustyCalculator-android-arm64.apk
 
   release:
     name: Release (adjuntar artefactos al tag)
@@ -212,7 +209,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: calculadora_rust-*
+          pattern: RustyCalculator-*
           merge-multiple: true
           path: dist
 

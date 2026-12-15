@@ -1,16 +1,32 @@
 ![RustyCalculator: calculadora gráfica en español para Windows, Linux, macOS y Android, escrita en Rust, con su logotipo naranja brillante con un rayo](assets/banner.png)
 
-# Calculadora Rust
+<p align="center">
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/actions/workflows/build.yml"><img alt="Build" src="https://github.com/Rocan2007yt/RustyCalculator/actions/workflows/build.yml/badge.svg"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest"><img alt="Descargar última versión" src="https://img.shields.io/github/v/release/Rocan2007yt/RustyCalculator?label=download&color=f97316&style=flat-square"></a>
+  <img alt="Descargas totales" src="https://img.shields.io/github/downloads/Rocan2007yt/RustyCalculator/total?label=downloads&color=1f1f1f&style=flat-square">
+  <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-1f1f1f?style=flat-square&logo=windows&logoColor=white">
+  <img alt="Linux x64" src="https://img.shields.io/badge/Linux-x64-1f1f1f?style=flat-square&logo=linux&logoColor=white">
+  <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-1f1f1f?style=flat-square&logo=apple&logoColor=white">
+  <img alt="Android ARM64" src="https://img.shields.io/badge/Android-ARM64-1f1f1f?style=flat-square&logo=android&logoColor=white">
+  <img alt="Licencia MIT" src="https://img.shields.io/badge/license-MIT-1f1f1f?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-windows-x64.exe"><img alt="Descargar para Windows" src="https://img.shields.io/badge/DESCARGAR_PARA_WINDOWS-f97316?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-macos-arm64.dmg"><img alt="Descargar para macOS" src="https://img.shields.io/badge/DESCARGAR_PARA_MACOS-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-linux-x64"><img alt="Descargar para Linux" src="https://img.shields.io/badge/DESCARGAR_PARA_LINUX-111111?style=for-the-badge&logo=linux&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-android-arm64.apk"><img alt="Descargar para Android" src="https://img.shields.io/badge/DESCARGAR_PARA_ANDROID-111111?style=for-the-badge&logo=android&logoColor=white"></a>
+</p>
+
+# RustyCalculator
 
 Calculadora gráfica multiplataforma (Windows, Linux, macOS y Android) escrita en Rust con **eframe** y **egui**. No necesita internet, no envía datos a ningún sitio y no usa código `unsafe` (salvo exportar el símbolo `android_main` en Android).
 
-[![Build](https://github.com/Rocan2007yt/RustyCalculator/actions/workflows/build.yml/badge.svg)](https://github.com/Rocan2007yt/RustyCalculator/actions/workflows/build.yml)
-
-La carpeta contenía el proyecto desde cero (`calculadora_rust`), por lo que la aplicación se creó completa en esta estructura modular:
+La carpeta contenía el proyecto desde cero (`rustycalculator`), por lo que la aplicación se creó completa en esta estructura modular:
 
 | Archivo | Responsabilidad |
 |---|---|
-| `src/main.rs` | Binario de escritorio: delega en `calculadora_rust::run()` (en Android no se usa) |
+| `src/main.rs` | Binario de escritorio: delega en `rustycalculator::run()` (en Android no se usa) |
 | `src/lib.rs` | Arranque común: ventana de escritorio (430 × 680) y entry point `android_main` |
 | `src/app.rs` | Interfaz gráfica: pantalla, botones, teclado, paneles e historial |
 | `src/parser.rs` | Análisis de la expresión (léxico y sintaxis, con precedencia y asociatividad correctas) |
@@ -48,10 +64,10 @@ Cada tecla se procesa una sola vez: los caracteres llegan como eventos de texto 
 
 No necesitas compilar nada: cada push a `main` ejecuta **GitHub Actions** (`.github/workflows/build.yml`) y genera artefactos descargables desde la página de ejecuciones:
 
-- Windows: `calculadora_rust-windows-x64.zip` (contiene `calculadora_rust.exe`, autónomo).
-- Linux: `calculadora_rust-linux-x64.tar.gz` (binario + acceso directo `.desktop` + icono).
-- macOS: `calculadora_rust-macos-arm64.zip` (contiene `Calculadora Rust.app`, Apple Silicon).
-- Android: `calculadora_rust-android-arm64.apk` (firmado con clave de depuración; instalable directamente).
+- Windows: `RustyCalculator-windows-x64.exe` (ejecutable autónomo con el icono incrustado).
+- Linux: `RustyCalculator-linux-x64` (binario autónomo; dale permiso de ejecución con `chmod +x RustyCalculator-linux-x64`).
+- macOS: `RustyCalculator-macos-arm64.dmg` (contiene `RustyCalculator.app`, Apple Silicon).
+- Android: `RustyCalculator-android-arm64.apk` (firmado con clave de depuración; instalable directamente y se instala como **RustyCalculator**).
 
 Al crear una etiqueta `v*` (p. ej. `v0.1.0`), esos mismos archivos se adjuntan a una **Release**.
 
@@ -71,9 +87,9 @@ cargo test
 cargo build --release
 ```
 
-- Windows: `target/release/calculadora_rust.exe`
-- Linux: `target/release/calculadora_rust`
-- macOS: `bash packaging/macos/build_app.sh` crea `Calculadora Rust.app`
+- Windows: `target/release/rustycalculator.exe`
+- Linux: `target/release/rustycalculator`
+- macOS: `bash packaging/macos/build_app.sh` crea `RustyCalculator.app`
 - Android: `cargo apk build --lib --release` (APK en `target/**/apk/`, firmado en CI si viene sin firmar)
 
 ## Tests

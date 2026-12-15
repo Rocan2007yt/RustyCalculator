@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Crea "Calculadora Rust.app" a partir del binario de release.
+# Crea "RustyCalculator.app" a partir del binario de release.
 # Uso (desde la raíz del repo, en macOS):  bash packaging/macos/build_app.sh
 set -euo pipefail
 
-APP_NAME="Calculadora Rust"
-BIN_NAME="calculadora_rust"
+APP_NAME="RustyCalculator"
+BIN_NAME="rustycalculator"
 VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
 
 CONTENTS="$APP_NAME.app/Contents"
@@ -23,7 +23,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>
     <string>$APP_NAME</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.rocan2007yt.calculadora_rust</string>
+    <string>io.github.rocan2007yt.rustycalculator</string>
     <key>CFBundleVersion</key>
     <string>$VERSION</string>
     <key>CFBundleShortVersionString</key>

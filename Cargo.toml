@@ -1,5 +1,5 @@
 [package]
-name = "calculadora_rust"
+name = "rustycalculator"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
@@ -38,8 +38,8 @@ log = "0.4"
 winres = "0.1"
 
 [package.metadata.android]
-package = "io.github.rocan2007yt.calculadora_rust"
-label = "Calculadora Rust"
+package = "io.github.rocan2007yt.rustycalculator"
+label = "RustyCalculator"
 build_targets = ["aarch64-linux-android"]
 resources = "android/res"
 
