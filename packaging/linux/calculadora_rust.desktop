@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Calculadora Rust
+Name[es]=Calculadora Rust
+Comment=Calculadora gráfica en español
+Comment[es]=Calculadora gráfica en español
+Exec=calculadora_rust
+Icon=calculadora_rust
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculadora;calculator;

@@ -1,0 +1,83 @@
+# Calculadora Rust
+
+Calculadora gráfica multiplataforma (Windows, Linux, macOS y Android) escrita en Rust con **eframe** y **egui**. No necesita internet, no envía datos a ningún sitio y no usa código `unsafe` (salvo exportar el símbolo `android_main` en Android).
+
+[![Build](https://github.com/Rocan2007yt/RustyCalculator/actions/workflows/build.yml/badge.svg)](https://github.com/Rocan2007yt/RustyCalculator/actions/workflows/build.yml)
+
+La carpeta contenía el proyecto desde cero (`calculadora_rust`), por lo que la aplicación se creó completa en esta estructura modular:
+
+| Archivo | Responsabilidad |
+|---|---|
+| `src/main.rs` | Binario de escritorio: delega en `calculadora_rust::run()` (en Android no se usa) |
+| `src/lib.rs` | Arranque común: ventana de escritorio (430 × 680) y entry point `android_main` |
+| `src/app.rs` | Interfaz gráfica: pantalla, botones, teclado, paneles e historial |
+| `src/parser.rs` | Análisis de la expresión (léxico y sintaxis, con precedencia y asociatividad correctas) |
+| `src/calc.rs` | Cálculo de resultados y formato en español |
+| `src/history.rs` | Historial de cálculos completados |
+| `src/tests.rs` | Tests unitarios del analizador y del cálculo |
+
+## Funciones disponibles
+
+- **Básicas:** suma, resta, multiplicación, división, porcentaje (`50 %` → `0,5`), cambio de signo (`±`), borrar último carácter (`⌫`) y limpiar (`C`).
+- **Modo científico** (botón «Científico»): paréntesis, potencia `x^y`, raíz cuadrada `√`, cuadrado `x²`, inverso `1/x`, valor absoluto `|x|`, constantes `π` y `e`, además de `e^x`, `10^x` y `Ans` (último resultado). Al activar `√`, `1/x` o `|x|` con un número en pantalla, la función se aplica sobre ese número.
+- **Precedencia correcta:** `2 + 3 × 4 = 14`, `(2 + 3) × 4 = 20`, y la potencia es asociativa por la derecha: `2^3^2 = 512`.
+- **Después del resultado:** si pulsas un operador se sigue calculando desde el resultado; si pulsas un número, empieza una operación nueva.
+- **Errores en español, sin cerrar la aplicación:** división entre cero, raíz de un número negativo, paréntesis sin cerrar y expresiones incompletas. Se muestra el mensaje en la pantalla y basta escribir para empezar otra operación.
+- **Formato en español:** coma decimal, sin ceros innecesarios, enteros sin decimales y notación científica solo para valores extremadamente grandes (≥ 10¹⁵) o pequeños (< 10⁻⁷).
+- **Historial** (botón «Historial»): guarda cada cálculo completado. Al pulsar una entrada se carga su resultado en la calculadora. Incluye botón para borrar todo el historial.
+- **Copiar resultado:** el botón «Copiar resultado» copia el valor actual al portapapeles.
+- **Diseño:** modo oscuro con fondo oscuro, botones redondeados, acentos verde neón (botón `=`) y morado, efectos al pasar el ratón y al pulsar. La ventana se puede redimensionar: los botones mantienen su tamaño uniforme y no se deforman. La fuente DejaVu Sans empaquetada (`assets/fonts/`, licencia en `assets/fonts/LICENSE-DejaVu.txt`) hace de respaldo en todas las plataformas para que símbolos como `⌫`, `⚙`, `√`, `π` o `²` se vean correctamente. En pantallas estrechas (móvil) el historial pasa a mostrarse debajo en vez de a la derecha.
+- **Modo claro/oscuro:** el icono de ajustes (`⚙`) de la esquina superior derecha alterna entre el tema oscuro (el inicial) y el tema claro; toda la interfaz (fondo, pantalla, botones, historial y textos) cambia de paleta al instante.
+
+## Atajos de teclado
+
+| Tecla | Acción |
+|---|---|
+| `0`–`9` (principal o numérico) | Escribir un número |
+| `+`, `-`, `*`, `/`, `%`, `^`, `(`, `)` | Operadores y paréntesis |
+| `,` o `.` | Separador decimal |
+| `Intro` o `=` | Calcular |
+| `Retroceso` | Borrar el último carácter |
+| `Supr` o `Esc` | Limpiar toda la operación |
+
+Cada tecla se procesa una sola vez: los caracteres llegan como eventos de texto y las teclas de control como eventos de tecla, nunca ambos a la vez.
+
+## Descargas (Windows, Linux, macOS y Android)
+
+No necesitas compilar nada: cada push a `main` ejecuta **GitHub Actions** (`.github/workflows/build.yml`) y genera artefactos descargables desde la página de ejecuciones:
+
+- Windows: `calculadora_rust-windows-x64.zip` (contiene `calculadora_rust.exe`, autónomo).
+- Linux: `calculadora_rust-linux-x64.tar.gz` (binario + acceso directo `.desktop` + icono).
+- macOS: `calculadora_rust-macos-arm64.zip` (contiene `Calculadora Rust.app`, Apple Silicon).
+- Android: `calculadora_rust-android-arm64.apk` (firmado con clave de depuración; instalable directamente).
+
+Al crear una etiqueta `v*` (p. ej. `v0.1.0`), esos mismos archivos se adjuntan a una **Release**.
+
+## Cómo ejecutarla en modo desarrollo
+
+Necesitas Rust estable (con `rustup`):
+
+- **Windows / macOS:** `cargo run`
+- **Linux** (primero las dependencias del sistema): `sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev` y después `cargo run`
+- **Android:** requiere Android SDK/NDK y `cargo-apk`; ver el [ejemplo oficial `hello_android` de egui](https://github.com/emilk/egui/tree/main/examples/hello_android). Con el entorno preparado: `cargo apk run --lib`
+
+## Cómo compilar la versión final en local
+
+```bash
+cargo fmt
+cargo test
+cargo build --release
+```
+
+- Windows: `target/release/calculadora_rust.exe`
+- Linux: `target/release/calculadora_rust`
+- macOS: `bash packaging/macos/build_app.sh` crea `Calculadora Rust.app`
+- Android: `cargo apk build --lib --release` (APK en `target/**/apk/`, firmado en CI si viene sin firmar)
+
+## Tests
+
+```powershell
+cargo test
+```
+
+Hay 19 tests que cubren las operaciones básicas, la prioridad de operadores, paréntesis, potencias (incluida la asociatividad), porcentajes, números negativos y decimales, raíz cuadrada/cuadrado/inverso/valor absoluto, las constantes π y e, división entre cero, raíz de un número negativo, expresiones incorrectas, el formato en español, el historial, el alternado entre modo claro y oscuro y el comportamiento tras pulsar `=`.
