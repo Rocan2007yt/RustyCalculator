@@ -113,6 +113,9 @@ jobs:
   build-android:
     name: Build Android (.apk)
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -126,6 +129,13 @@ jobs:
       # legacy `tools`, que ya no existe en cmdline-tools 16.0 y rompe el job.
       - name: Instalar SDK y NDK
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)"
+            test -n "$SDKMANAGER"
+            export PATH="$(dirname "$SDKMANAGER"):$PATH"
+          fi
+          which sdkmanager
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "build-tools;36.0.0" "ndk;29.0.14206865" "platforms;android-35"
 
