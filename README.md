@@ -1,3 +1,5 @@
+![RustyCalculator: calculadora gráfica en español para Windows, Linux, macOS y Android, escrita en Rust, con su logotipo naranja brillante con un rayo](assets/banner.png)
+
 # Calculadora Rust
 
 Calculadora gráfica multiplataforma (Windows, Linux, macOS y Android) escrita en Rust con **eframe** y **egui**. No necesita internet, no envía datos a ningún sitio y no usa código `unsafe` (salvo exportar el símbolo `android_main` en Android).
