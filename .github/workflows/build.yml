@@ -169,26 +169,30 @@ jobs:
           export PATH="$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           cargo apk build --lib --release
 
+      # cargo-apk deja el APK final firmado (calculadora_rust.apk) junto al
+      # intermedio sin alinear (calculadora_rust-unaligned.apk). Hay que tomar
+      # el final, no el primero que encuentre find.
       - name: Firmar APK de depuración si viene sin firmar
         run: |
           set -e
           find target -name "*.apk" -print
           mkdir -p dist-android
           BT="$ANDROID_HOME/build-tools/36.0.0"
-          UNSIGNED="$(find target -name '*unsigned.apk' | head -n 1 || true)"
-          if [ -n "$UNSIGNED" ]; then
-            echo "APK sin firmar ($UNSIGNED): se firma con clave de depuración"
-            keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass android -keypass android \
-              -dname "CN=Android Debug,O=Android,C=US"
-            "$BT/zipalign" -f 4 "$UNSIGNED" dist-android/aligned.apk
+          APK="$(find target -name '*.apk' ! -name '*unaligned.apk' ! -name '*unsigned.apk' | head -n 1)"
+          test -n "$APK"
+          cp "$APK" dist-android/calculadora_rust-android-arm64.apk
+          if ! "$BT/apksigner" verify dist-android/calculadora_rust-android-arm64.apk; then
+            echo "APK sin firma valida ($APK): se firma con clave de depuración"
+            if [ ! -f "$RUNNER_TEMP/debug.keystore" ]; then
+              keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass android -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            "$BT/zipalign" -f 4 "$APK" dist-android/aligned.apk
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" \
               --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
               --out dist-android/calculadora_rust-android-arm64.apk dist-android/aligned.apk
-          else
-            APK="$(find target -name '*.apk' | head -n 1)"
-            cp "$APK" dist-android/calculadora_rust-android-arm64.apk
           fi
           "$BT/apksigner" verify dist-android/calculadora_rust-android-arm64.apk
           ls -lh dist-android/
