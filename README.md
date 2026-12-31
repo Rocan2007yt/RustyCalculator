@@ -76,7 +76,7 @@ Al crear una etiqueta `v*` (p. ej. `v0.1.0`), esos mismos archivos se adjuntan a
 Necesitas Rust estable (con `rustup`):
 
 - **Windows / macOS:** `cargo run`
-- **Linux** (primero las dependencias del sistema): `sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev` y después `cargo run`
+- **Linux** (primero las dependencias del sistema): `sudo apt-get install libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-0 libssl-dev` y después `cargo run`
 - **Android:** requiere Android SDK/NDK y `cargo-apk`; ver el [ejemplo oficial `hello_android` de egui](https://github.com/emilk/egui/tree/main/examples/hello_android). Con el entorno preparado: `cargo apk run --lib`
 
 ## Cómo compilar la versión final en local
@@ -101,3 +101,5 @@ cargo test
 Hay 28 tests que cubren las operaciones básicas, la prioridad de operadores, paréntesis, potencias (incluida la asociatividad), porcentajes, números negativos y decimales, raíz cuadrada/cuadrado/inverso/valor absoluto, las constantes π y e, división entre cero, raíz de un número negativo, expresiones incorrectas, el formato en español, el historial, el alternado entre modo claro y oscuro y el comportamiento tras pulsar `=`.
 
 Las pruebas incluyen interacción de teclado y ratón con la interfaz egui real, historial, copia de resultados, navegación en ventanas estrechas y entradas excesivamente largas. El portapapeles Android necesita una prueba adicional en un dispositivo real.
+
+En Windows, si OpenGL falla antes de abrir la aplicación, RustyCalculator prueba DirectX 12 (incluido WARP en máquinas sin GPU compatible). Puedes probar DirectX 12 directamente con la variable `RUSTYCALCULATOR_RENDERER=dx12`; los errores de inicio quedan localmente en `%LOCALAPPDATA%/RustyCalculator/startup-error.log`. No se envían datos.

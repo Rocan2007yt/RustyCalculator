@@ -72,14 +72,38 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Setup failed $($p.ExitCode)" }
           $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyCalculator Validation'
           if (-not (Test-Path "$appdir\rustycalculator.exe")) { throw 'Not installed' }
-          $app = Start-Process "$appdir\rustycalculator.exe" -PassThru
-          try {
-            Start-Sleep -Seconds 5
-            $app.Refresh()
-            if ($app.HasExited) { throw "Installed calculator exited early: $($app.ExitCode)" }
-          } finally {
-            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+          function Test-CalculatorWindow($exe, $label, $forceDx12) {
+            $log = Join-Path $env:RUNNER_TEMP "calculator-startup-$label.log"
+            $env:RUSTYCALCULATOR_STARTUP_LOG = $log
+            if ($forceDx12) { $env:RUSTYCALCULATOR_RENDERER = 'dx12' }
+            $app = Start-Process $exe -PassThru
+            try {
+              $visible = $false
+              for ($attempt=0; $attempt -lt 50; $attempt++) {
+                Start-Sleep -Milliseconds 500
+                $app.Refresh()
+                if ($app.HasExited) { throw "$label calculator exited early: $($app.ExitCode)" }
+                if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq 'RustyCalculator') {
+                  $visible = $true
+                  break
+                }
+              }
+              if (-not $visible) { throw "$label calculator window not visible" }
+              Start-Sleep -Seconds 2
+              $app.Refresh()
+              if ($app.HasExited) { throw "$label calculator exited after opening: $($app.ExitCode)" }
+              Write-Host "$label native window: $($app.MainWindowHandle)"
+            } finally {
+              if (Test-Path $log) { Get-Content $log }
+              if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+              Remove-Item Env:RUSTYCALCULATOR_STARTUP_LOG -ErrorAction SilentlyContinue
+              Remove-Item Env:RUSTYCALCULATOR_RENDERER -ErrorAction SilentlyContinue
+            }
           }
+          Test-CalculatorWindow "$appdir\rustycalculator.exe" 'installed' $false
+          Test-CalculatorWindow "$env:RUNNER_TEMP\calculator-portable\rustycalculator.exe" 'portable' $false
+          # Exercise the fallback backend even when the runner supports OpenGL.
+          Test-CalculatorWindow "$env:RUNNER_TEMP\calculator-portable\rustycalculator.exe" 'directx12' $true
           $u = Start-Process "$appdir\unins000.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
           if ($u.ExitCode -ne 0 -or (Test-Path "$appdir\rustycalculator.exe")) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
@@ -105,25 +129,14 @@ jobs:
       - name: Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config build-essential libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libegl1-mesa-dev libgl1-mesa-dev desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick xvfb xdotool
+          sudo apt-get install -y pkg-config build-essential libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-xkb1 libssl-dev libegl1-mesa-dev libgl1-mesa-dev desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick xvfb xdotool libxcursor1 libxrandr2 libxi6 libxinerama1 libx11-xcb1 libgl1-mesa-dri
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
       - run: cargo build --release --locked --bin rustycalculator
       - name: Smoke native Linux window
         shell: bash
-        run: |
-          set -euo pipefail
-          xvfb-run -a bash -euo pipefail -c '
-            export LIBGL_ALWAYS_SOFTWARE=1
-            target/release/rustycalculator &
-            app_pid=$!
-            trap "kill \$app_pid 2>/dev/null || true" EXIT
-            window=$(timeout 25s xdotool search --sync --onlyvisible --name "^RustyCalculator$")
-            test -n "$window"
-            kill -0 "$app_pid"
-            echo "Native RustyCalculator window: $window"
-          '
+        run: bash scripts/smoke-linux.sh "$PWD/target/release/rustycalculator"
       - name: Package DEB
         shell: bash
         run: |
@@ -147,10 +160,22 @@ jobs:
           printf 'Source: rustycalculator\nMaintainer: ROCANSTUDIO <noreply@github.com>\n\nPackage: rustycalculator\nArchitecture: amd64\nDescription: RustyCalculator validation build\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e deb-stage/usr/bin/rustycalculator | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
-          printf 'Package: rustycalculator\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nDescription: RustyCalculator validation build\n' "$version" "$depends" > deb-stage/DEBIAN/control
+          # winit, xkbcommon-dl and glutin load several libraries at runtime.
+          # dpkg-shlibdeps cannot see them in the binary's DT_NEEDED list.
+          depends="$depends, libxkbcommon0, libxkbcommon-x11-0, libxcb-xkb1, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxinerama1, libxext6, libxrender1, libxfixes3, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1"
+          printf 'Package: rustycalculator\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libgl1-mesa-dri\nDescription: RustyCalculator validation build\n' "$version" "$depends" > deb-stage/DEBIAN/control
           dpkg-deb --root-owner-group --build deb-stage "dist/rustycalculator-v${version}-linux-x64-validation.deb"
           dpkg-deb --info dist/*.deb
           dpkg-deb --contents dist/*.deb
+          test "$(dpkg-deb -f dist/*.deb Architecture)" = amd64
+          dpkg-deb -f dist/*.deb Depends | grep -q 'libxkbcommon-x11-0'
+      - name: Install and launch the DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y ./dist/*.deb
+          trap 'sudo apt-get remove -y rustycalculator' EXIT
+          bash scripts/smoke-linux.sh /usr/bin/rustycalculator
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64-deb-validation
@@ -168,10 +193,26 @@ jobs:
           echo 'c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage' | sha256sum -c -
           chmod +x linuxdeploy-x86_64.AppImage
           export LDAI_OUTPUT="rustycalculator-v${version}-linux-x64-validation.AppImage"
-          ./linuxdeploy-x86_64.AppImage --appdir RustyCalculator.AppDir --executable target/release/rustycalculator --desktop-file deb-stage/usr/share/applications/rustycalculator.desktop --icon-file deb-stage/usr/share/pixmaps/rustycalculator.png --output appimage
+          # xkbcommon is loaded with dlopen. Include only its required runtime
+          # pair and its XCB keyboard extension; linuxdeploy resolves the rest.
+          xkbdir=/usr/lib/x86_64-linux-gnu
+          test -e "$xkbdir/libxkbcommon.so.0"
+          test -e "$xkbdir/libxkbcommon-x11.so.0"
+          test -e "$xkbdir/libxcb-xkb.so.1"
+          ./linuxdeploy-x86_64.AppImage --appdir RustyCalculator.AppDir --executable target/release/rustycalculator \
+            --library "$xkbdir/libxkbcommon.so.0" --library "$xkbdir/libxkbcommon-x11.so.0" --library "$xkbdir/libxcb-xkb.so.1" \
+            --desktop-file deb-stage/usr/share/applications/rustycalculator.desktop --icon-file deb-stage/usr/share/pixmaps/rustycalculator.png --output appimage
           test -s "$LDAI_OUTPUT"
           mv "$LDAI_OUTPUT" dist/
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustycalculator)
+          appdir="$RUNNER_TEMP/squashfs-root"
+          test -e "$appdir/usr/lib/libxkbcommon.so.0"
+          test -e "$appdir/usr/lib/libxkbcommon-x11.so.0"
+          test -e "$appdir/usr/lib/libxcb-xkb.so.1"
+          readelf -h "$appdir/usr/lib/libxkbcommon-x11.so.0" | grep 'Machine:.*X86-64'
+          LD_LIBRARY_PATH="$appdir/usr/lib" ldd "$appdir/usr/lib/libxkbcommon-x11.so.0" | tee /tmp/calculator-xkb-deps.txt
+          if grep -q 'not found' /tmp/calculator-xkb-deps.txt; then exit 1; fi
+          bash scripts/smoke-linux.sh "$appdir/AppRun"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x64-appimage-validation
