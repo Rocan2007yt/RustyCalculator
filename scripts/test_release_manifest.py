@@ -77,6 +77,14 @@ class ReleaseManifestTests(unittest.TestCase):
                     self.apk(final / name, signer=b"stable signature")
                 else:
                     shutil.copyfile(stage / name, final / name)
+            # apksigner's default v4 scheme can emit a sidecar .idsig.
+            # Strictly reject extras, and identify the unexpected filename.
+            idsig = final / (r.specs(self.v, official=True)["candidate-android-arm64-apk-debug"][0] + ".idsig")
+            idsig.write_bytes(b"unexpected v4 sidecar")
+            with self.assertRaisesRegex(ValueError, r"unexpected=.*\.idsig"):
+                r.final_manifest(final, stage, self.root / "candidate-manifest" / r.MANIFEST,
+                                 self.v, self.commit, self.run_id)
+            idsig.unlink()
             m = r.final_manifest(final, stage, self.root / "candidate-manifest" / r.MANIFEST,
                                  self.v, self.commit, self.run_id)
             r.write_manifest(final, m)

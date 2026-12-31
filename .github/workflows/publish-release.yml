@@ -109,7 +109,7 @@ jobs:
           "$BT/zipalign" -f -P 16 4 "$debug" "$keydir/aligned.apk"
           "$BT/apksigner" sign --ks "$keydir/release.p12" --ks-type PKCS12 \
             --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD --out "$final" "$keydir/aligned.apk"
+            --key-pass env:ANDROID_KEY_PASSWORD --v4-signing-enabled false --out "$final" "$keydir/aligned.apk"
           unset ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD
           "$BT/apksigner" verify --verbose --print-certs "$final" | tee signer.txt
           expected=$(python3 -c 'import sys; sys.path.insert(0,"scripts"); from release_manifest import CERT_SHA256; print(CERT_SHA256)')

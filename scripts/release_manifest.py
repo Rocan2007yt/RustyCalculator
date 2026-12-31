@@ -125,7 +125,11 @@ def payload_sha(payload):
 
 def final_manifest(root, candidate_root, candidate_manifest_path, v, source_sha, run_id):
     expected = specs(v, official=True)
-    require({p.name for p in root.iterdir()} == {d[0] for d in expected.values()}, "Expected exactly seven official installer files")
+    actual_names = {p.name for p in root.iterdir()}
+    expected_names = {d[0] for d in expected.values()}
+    require(actual_names == expected_names,
+            f"Expected exactly seven official installer files; missing={sorted(expected_names - actual_names)}, "
+            f"unexpected={sorted(actual_names - expected_names)}")
     source = json.loads(candidate_manifest_path.read_text(encoding="utf-8"))
     require(source["source_sha"] == source_sha and source["build_run_id"] == run_id and source["version"] == v,
             "Candidate manifest does not match release source")
