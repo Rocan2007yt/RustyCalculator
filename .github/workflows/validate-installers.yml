@@ -184,9 +184,22 @@ jobs:
           bash packaging/macos/build_app.sh
           app=RustyCalculator.app
           binary="$app/Contents/MacOS/rustycalculator"
-          test "$(lipo -archs "$binary")" = "${{ matrix.macho }}"
-          min_os=$(vtool -show-build "$binary" | awk '/^[[:space:]]*minos / {print $2; exit}')
-          test -n "$min_os"
+          actual_arch=$(lipo -archs "$binary")
+          echo "Mach-O architecture: $actual_arch (expected ${{ matrix.macho }})"
+          if [ "$actual_arch" != "${{ matrix.macho }}" ]; then
+            echo "Unexpected Mach-O architecture" >&2
+            exit 1
+          fi
+          build_info=$(vtool -show-build "$binary")
+          printf '%s\n' "$build_info"
+          # Apple Silicon uses LC_BUILD_VERSION/minos; older Intel binaries
+          # can use LC_VERSION_MIN_MACOSX/version. Do not silently guess.
+          min_os=$(printf '%s\n' "$build_info" | awk '($1 == "minos" || $1 == "version") && !found {print $2; found=1}')
+          if ! [[ "$min_os" =~ ^[0-9]+([.][0-9]+){1,2}$ ]]; then
+            echo "Unable to determine macOS deployment target: '$min_os'" >&2
+            exit 1
+          fi
+          echo "macOS deployment target: $min_os"
           plutil -replace LSMinimumSystemVersion -string "$min_os" "$app/Contents/Info.plist"
           plutil -insert CFBundleExecutable -string rustycalculator "$app/Contents/Info.plist"
           plutil -lint "$app/Contents/Info.plist"
