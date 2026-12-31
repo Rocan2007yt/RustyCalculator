@@ -388,8 +388,18 @@ jobs:
           CARGO_APK_RELEASE_KEYSTORE: ${{ runner.temp }}/debug.keystore
           CARGO_APK_RELEASE_KEYSTORE_PASSWORD: android
         run: |
+          set -euo pipefail
           export PATH="$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          cargo apk build --lib --release --locked
+          # The pinned cargo-apk CLI does not accept --locked. Validate the
+          # same committed Cargo.lock before and after the actual build, and
+          # fail if Cargo has re-resolved any dependencies.
+          cargo metadata --locked --format-version 1 --filter-platform aarch64-linux-android >/dev/null
+          git diff --exit-code -- Cargo.lock
+          lock_sha=$(sha256sum Cargo.lock)
+          cargo apk build --lib --release
+          test "$(sha256sum Cargo.lock)" = "$lock_sha"
+          cargo metadata --locked --format-version 1 --filter-platform aarch64-linux-android >/dev/null
+          git diff --exit-code -- Cargo.lock
 
       # cargo-apk deja el APK final firmado (rustycalculator.apk) junto al
       # intermedio sin alinear (rustycalculator-unaligned.apk). Hay que tomar
