@@ -89,20 +89,20 @@ pub fn formatear_resultado(valor: f64) -> String {
     }
     // Unas 12 cifras significativas en total, para no mostrar la
     // «basura» binaria de los números en coma flotante (0,30000000004…).
-    let digitos_enteros = if absoluto >= 1.0 {
-        absoluto.log10().floor() as i32 + 1
-    } else {
-        0
-    };
-    let decimales = (12 - digitos_enteros).clamp(0, 10) as usize;
+    let orden = absoluto.log10().floor() as i32;
+    let decimales = (11 - orden).clamp(0, 18) as usize;
     let texto = format!("{valor:.decimales$}");
-    let texto = texto.trim_end_matches('0').trim_end_matches('.');
+    let texto = if decimales > 0 {
+        texto.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        &texto
+    };
     texto.replace('.', ",")
 }
 
 /// Formato científico en español, por ejemplo `1,234568e15`.
 fn formatear_cientifico(valor: f64) -> String {
-    let texto = format!("{valor:.6e}");
+    let texto = format!("{valor:.11e}");
     let (mantisa, exponente) = texto.split_once('e').unwrap_or((&texto, "0"));
     let mantisa = mantisa
         .trim_end_matches('0')

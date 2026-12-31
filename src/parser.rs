@@ -15,6 +15,8 @@
 
 use std::fmt;
 
+pub(crate) const MAX_EXPRESION_BYTES: usize = 4096;
+
 /// Errores posibles al analizar o evaluar una expresión.
 /// Todos los mensajes están en español para mostrarlos en pantalla.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +32,7 @@ pub enum ErrorCalculadora {
     CaracterInvalido(char),
     PotenciaInvalida,
     ResultadoNoValido,
+    ExpresionDemasiadoLarga,
 }
 
 impl fmt::Display for ErrorCalculadora {
@@ -50,6 +53,7 @@ impl fmt::Display for ErrorCalculadora {
             Self::CaracterInvalido(c) => format!("El carácter «{c}» no es válido"),
             Self::PotenciaInvalida => "Esa potencia no tiene un resultado real".to_owned(),
             Self::ResultadoNoValido => "El resultado no es válido o es demasiado grande".to_owned(),
+            Self::ExpresionDemasiadoLarga => "La expresión es demasiado larga".to_owned(),
         };
         f.write_str(&mensaje)
     }
@@ -96,21 +100,41 @@ enum Token {
 /// Acepta tanto los símbolos de la pantalla (`×`, `÷`, `−`, `,`)
 /// como sus equivalentes de teclado (`*`, `/`, `-`, `.`).
 fn tokenizar(texto: &str) -> Result<Vec<Token>, ErrorCalculadora> {
+    // Limitar tanto el texto como los nodos recursivos del analizador.
+    if texto.len() > MAX_EXPRESION_BYTES {
+        return Err(ErrorCalculadora::ExpresionDemasiadoLarga);
+    }
     let mut tokens = Vec::new();
     let mut caracteres = texto.chars().peekable();
 
     while let Some(c) = caracteres.next() {
+        if tokens.len() >= 256 && !c.is_whitespace() {
+            return Err(ErrorCalculadora::ExpresionDemasiadoLarga);
+        }
         match c {
             ' ' | '\t' | '\n' | '\r' => {}
-            '0'..='9' => {
+            '0'..='9' | ',' | '.' => {
+                if matches!(tokens.last(), Some(Token::Numero(_))) {
+                    return Err(ErrorCalculadora::OperadorMalColocado);
+                }
                 let mut texto_numero = String::new();
-                texto_numero.push(c);
-                let mut separador_usado = false;
+                let mut separador_usado = c == ',' || c == '.';
+                if separador_usado {
+                    if !caracteres.peek().is_some_and(|s| s.is_ascii_digit()) {
+                        return Err(ErrorCalculadora::CaracterInvalido(c));
+                    }
+                    texto_numero.push_str("0.");
+                } else {
+                    texto_numero.push(c);
+                }
                 while let Some(&siguiente) = caracteres.peek() {
                     if siguiente.is_ascii_digit() {
                         texto_numero.push(siguiente);
                         caracteres.next();
-                    } else if (siguiente == ',' || siguiente == '.') && !separador_usado {
+                    } else if siguiente == ',' || siguiente == '.' {
+                        if separador_usado {
+                            return Err(ErrorCalculadora::CaracterInvalido(siguiente));
+                        }
                         separador_usado = true;
                         texto_numero.push('.');
                         caracteres.next();
@@ -118,35 +142,37 @@ fn tokenizar(texto: &str) -> Result<Vec<Token>, ErrorCalculadora> {
                         break;
                     }
                 }
+                // Aceptar los resultados copiados en notación científica.
+                // La constante de Euler sigue disponible sola o con ×e.
+                if matches!(caracteres.peek(), Some('e' | 'E')) {
+                    let mut exponente = caracteres.clone();
+                    exponente.next();
+                    if matches!(exponente.peek(), Some('+' | '-' | '−')) {
+                        exponente.next();
+                    }
+                    if exponente.peek().is_some_and(|s| s.is_ascii_digit()) {
+                        caracteres.next();
+                        texto_numero.push('e');
+                        if matches!(caracteres.peek(), Some('+' | '-' | '−')) {
+                            let signo = caracteres.next().unwrap();
+                            texto_numero.push(if signo == '−' { '-' } else { signo });
+                        }
+                        while let Some(&digito) = caracteres.peek() {
+                            if !digito.is_ascii_digit() {
+                                break;
+                            }
+                            texto_numero.push(digito);
+                            caracteres.next();
+                        }
+                    }
+                }
                 let valor: f64 = texto_numero
                     .parse()
                     .map_err(|_| ErrorCalculadora::CaracterInvalido(c))?;
-                tokens.push(Token::Numero(valor));
-            }
-            ',' | '.' => {
-                // Número que empieza por el separador decimal: ",5" = 0,5.
-                if caracteres.peek().is_some_and(|s| s.is_ascii_digit()) {
-                    let mut texto_numero = String::from("0.");
-                    let mut separador_usado = true;
-                    while let Some(&siguiente) = caracteres.peek() {
-                        if siguiente.is_ascii_digit() {
-                            texto_numero.push(siguiente);
-                            caracteres.next();
-                        } else if (siguiente == ',' || siguiente == '.') && !separador_usado {
-                            separador_usado = true;
-                            texto_numero.push('.');
-                            caracteres.next();
-                        } else {
-                            break;
-                        }
-                    }
-                    let valor: f64 = texto_numero
-                        .parse()
-                        .map_err(|_| ErrorCalculadora::CaracterInvalido(c))?;
-                    tokens.push(Token::Numero(valor));
-                } else {
-                    return Err(ErrorCalculadora::CaracterInvalido(c));
+                if !valor.is_finite() {
+                    return Err(ErrorCalculadora::ResultadoNoValido);
                 }
+                tokens.push(Token::Numero(valor));
             }
             '+' => tokens.push(Token::Mas),
             '-' | '−' | '–' => tokens.push(Token::Menos),

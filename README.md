@@ -20,7 +20,7 @@
 
 # RustyCalculator
 
-Calculadora gráfica multiplataforma (Windows, Linux, macOS y Android) escrita en Rust con **eframe** y **egui**. No necesita internet, no envía datos a ningún sitio y no usa código `unsafe` (salvo exportar el símbolo `android_main` en Android).
+Calculadora gráfica multiplataforma (Windows, Linux, macOS y Android) escrita en Rust con **eframe** y **egui**. No necesita internet, no envía datos a ningún sitio y no usa código `unsafe` en los cálculos; Android lo limita al símbolo de entrada y a las referencias de JNI necesarias para el portapapeles.
 
 La carpeta contenía el proyecto desde cero (`rustycalculator`), por lo que la aplicación se creó completa en esta estructura modular:
 
@@ -42,9 +42,9 @@ La carpeta contenía el proyecto desde cero (`rustycalculator`), por lo que la a
 - **Después del resultado:** si pulsas un operador se sigue calculando desde el resultado; si pulsas un número, empieza una operación nueva.
 - **Errores en español, sin cerrar la aplicación:** división entre cero, raíz de un número negativo, paréntesis sin cerrar y expresiones incompletas. Se muestra el mensaje en la pantalla y basta escribir para empezar otra operación.
 - **Formato en español:** coma decimal, sin ceros innecesarios, enteros sin decimales y notación científica solo para valores extremadamente grandes (≥ 10¹⁵) o pequeños (< 10⁻⁷).
-- **Historial** (botón «Historial»): guarda cada cálculo completado. Al pulsar una entrada se carga su resultado en la calculadora. Incluye botón para borrar todo el historial.
-- **Copiar resultado:** el botón «Copiar resultado» copia el valor actual al portapapeles.
-- **Diseño:** modo oscuro con fondo oscuro, botones redondeados, acentos verde neón (botón `=`) y morado, efectos al pasar el ratón y al pulsar. La ventana se puede redimensionar: los botones mantienen su tamaño uniforme y no se deforman. La fuente DejaVu Sans empaquetada (`assets/fonts/`, licencia en `assets/fonts/LICENSE-DejaVu.txt`) hace de respaldo en todas las plataformas para que símbolos como `⌫`, `⚙`, `√`, `π` o `²` se vean correctamente. En pantallas estrechas (móvil) el historial pasa a mostrarse debajo en vez de a la derecha.
+- **Historial** (botón «Historial»): guarda los cálculos completados durante la sesión actual. Al pulsar una entrada se carga su resultado en la calculadora. Incluye botón para borrar todo el historial.
+- **Copiar resultado:** el botón copia un resultado válido al portapapeles del sistema; en Android también hay un botón «Pegar». Se pueden pegar expresiones completas, incluidas las cifras en notación científica. El texto inválido no se convierte silenciosamente en otro cálculo. La constante de Euler junto a un número se escribe como `2×e` para distinguirla de `2e3` (notación científica).
+- **Diseño:** modo oscuro con fondo oscuro, botones redondeados, acentos verde neón (botón `=`) y morado, efectos al pasar el ratón y al pulsar. La ventana se puede redimensionar: los botones mantienen su tamaño uniforme y no se deforman. La fuente DejaVu Sans empaquetada (`assets/fonts/`, licencia en `assets/fonts/LICENSE-DejaVu.txt`) hace de respaldo en todas las plataformas para que símbolos como `⌫`, `⚙`, `√`, `π` o `²` se vean correctamente. En pantallas estrechas (móvil) el historial pasa a mostrarse debajo en vez de a la derecha, y el teclado se puede desplazar si falta espacio vertical.
 - **Modo claro/oscuro:** el icono de ajustes (`⚙`) de la esquina superior derecha alterna entre el tema oscuro (el inicial) y el tema claro; toda la interfaz (fondo, pantalla, botones, historial y textos) cambia de paleta al instante.
 
 ## Atajos de teclado
@@ -98,4 +98,6 @@ cargo build --release
 cargo test
 ```
 
-Hay 19 tests que cubren las operaciones básicas, la prioridad de operadores, paréntesis, potencias (incluida la asociatividad), porcentajes, números negativos y decimales, raíz cuadrada/cuadrado/inverso/valor absoluto, las constantes π y e, división entre cero, raíz de un número negativo, expresiones incorrectas, el formato en español, el historial, el alternado entre modo claro y oscuro y el comportamiento tras pulsar `=`.
+Hay 28 tests que cubren las operaciones básicas, la prioridad de operadores, paréntesis, potencias (incluida la asociatividad), porcentajes, números negativos y decimales, raíz cuadrada/cuadrado/inverso/valor absoluto, las constantes π y e, división entre cero, raíz de un número negativo, expresiones incorrectas, el formato en español, el historial, el alternado entre modo claro y oscuro y el comportamiento tras pulsar `=`.
+
+Las pruebas incluyen interacción de teclado y ratón con la interfaz egui real, historial, copia de resultados, navegación en ventanas estrechas y entradas excesivamente largas. El portapapeles Android necesita una prueba adicional en un dispositivo real.

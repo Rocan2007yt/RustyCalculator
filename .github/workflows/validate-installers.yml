@@ -2,7 +2,7 @@
 name: Validate installers
 on:
   push:
-    branches: [fix/validate-installers]
+    branches: [fix/validate-installers, fix/release-readiness]
   workflow_dispatch:
 permissions:
   contents: read
@@ -72,6 +72,14 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Setup failed $($p.ExitCode)" }
           $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyCalculator Validation'
           if (-not (Test-Path "$appdir\rustycalculator.exe")) { throw 'Not installed' }
+          $app = Start-Process "$appdir\rustycalculator.exe" -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $app.Refresh()
+            if ($app.HasExited) { throw "Installed calculator exited early: $($app.ExitCode)" }
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+          }
           $u = Start-Process "$appdir\unins000.exe" -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-') -PassThru -Wait
           if ($u.ExitCode -ne 0 -or (Test-Path "$appdir\rustycalculator.exe")) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
@@ -97,11 +105,25 @@ jobs:
       - name: Linux dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config build-essential libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libegl1-mesa-dev libgl1-mesa-dev desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick
+          sudo apt-get install -y pkg-config build-essential libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libegl1-mesa-dev libgl1-mesa-dev desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick xvfb xdotool
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked
       - run: cargo build --release --locked --bin rustycalculator
+      - name: Smoke native Linux window
+        shell: bash
+        run: |
+          set -euo pipefail
+          xvfb-run -a bash -euo pipefail -c '
+            export LIBGL_ALWAYS_SOFTWARE=1
+            target/release/rustycalculator &
+            app_pid=$!
+            trap "kill \$app_pid 2>/dev/null || true" EXIT
+            window=$(timeout 25s xdotool search --sync --onlyvisible --name "^RustyCalculator$")
+            test -n "$window"
+            kill -0 "$app_pid"
+            echo "Native RustyCalculator window: $window"
+          '
       - name: Package DEB
         shell: bash
         run: |
@@ -205,6 +227,20 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           codesign --force --sign - "$app"
           codesign --verify --strict --verbose=2 "$app"
+          # Launch through LaunchServices, the same bundle entry point as Finder.
+          open -n "$PWD/$app"
+          app_pid=""
+          for attempt in $(seq 1 15); do
+            app_pid=$(pgrep -n -x rustycalculator || true)
+            if [ -n "$app_pid" ]; then break; fi
+            sleep 1
+          done
+          test -n "$app_pid"
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          sleep 3
+          kill -0 "$app_pid"
+          kill "$app_pid"
+          trap - EXIT
           mkdir -p dist "$RUNNER_TEMP/calculator-dmg"
           mv "$app" "$RUNNER_TEMP/calculator-dmg/"
           ln -s /Applications "$RUNNER_TEMP/calculator-dmg/Applications"

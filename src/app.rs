@@ -14,7 +14,7 @@ use eframe::egui::{
 
 use crate::calc::{evaluar_expresion, formatear_resultado, texto_plano};
 use crate::history::Historial;
-use crate::parser::ErrorCalculadora;
+use crate::parser::{ErrorCalculadora, Expr, MAX_EXPRESION_BYTES, analizar};
 
 // Acentos que se usan en ambos temas.
 const VERDE_NEON: Color32 = Color32::from_rgb(52, 230, 140);
@@ -136,6 +136,9 @@ pub struct CalculadoraApp {
     modo_claro: bool,
     historial: Historial,
     aviso_copiado: bool,
+    aviso_portapapeles: Option<&'static str>,
+    #[cfg(target_os = "android")]
+    android_app: Option<winit::platform::android::activity::AndroidApp>,
 }
 
 impl CalculadoraApp {
@@ -146,6 +149,17 @@ impl CalculadoraApp {
         configurar_fuentes(&cc.egui_ctx);
         aplicar_visuals(&cc.egui_ctx, false);
         Self::default()
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn new_android(
+        cc: &eframe::CreationContext<'_>,
+        android_app: winit::platform::android::activity::AndroidApp,
+    ) -> Self {
+        Self {
+            android_app: Some(android_app),
+            ..Self::new(cc)
+        }
     }
 
     /// Paleta de colores del tema actual.
@@ -168,6 +182,13 @@ impl CalculadoraApp {
 
     /// Ejecuta la acción de un botón o de una tecla.
     fn ejecutar(&mut self, accion: Accion) {
+        self.aviso_portapapeles = None;
+        if self.expresion.len() >= MAX_EXPRESION_BYTES
+            && !matches!(accion, Accion::Limpiar | Accion::Borrar | Accion::Igual)
+        {
+            self.error = Some(ErrorCalculadora::ExpresionDemasiadoLarga.to_string());
+            return;
+        }
         match accion {
             Accion::Digito(d) => self.pulsar_digito(d),
             Accion::Operador(op) => self.pulsar_operador(op),
@@ -198,7 +219,6 @@ impl CalculadoraApp {
         if self.recien_calculado || self.error.is_some() {
             self.expresion.clear();
             self.ultima_expresion.clear();
-            self.ultimo_resultado = None;
             self.recien_calculado = false;
             self.error = None;
         }
@@ -213,6 +233,9 @@ impl CalculadoraApp {
     fn pulsar_constante(&mut self, texto: &str) {
         self.aviso_copiado = false;
         self.preparar_para_escribir();
+        if texto == "e" && self.rango_ultimo_factor().is_some() {
+            self.expresion.push('×');
+        }
         self.expresion.push_str(texto);
     }
 
@@ -224,7 +247,11 @@ impl CalculadoraApp {
         if self.recien_calculado {
             // Continuar calculando desde el resultado.
             if let Some(resultado) = self.ultimo_resultado {
-                self.expresion = texto_plano(resultado);
+                self.expresion = if operador == '^' && resultado < 0.0 {
+                    format!("({})", texto_plano(resultado))
+                } else {
+                    texto_plano(resultado)
+                };
             }
             self.recien_calculado = false;
             self.ultima_expresion.clear();
@@ -239,7 +266,12 @@ impl CalculadoraApp {
         }
         let ultimo = self.expresion.chars().last().unwrap_or(' ');
         match ultimo {
-            '(' | '|' => {
+            '(' => {
+                if operador == '−' {
+                    self.expresion.push('−');
+                }
+            }
+            '|' if self.expresion.matches('|').count() % 2 == 1 => {
                 if operador == '−' {
                     self.expresion.push('−');
                 }
@@ -255,8 +287,10 @@ impl CalculadoraApp {
             }
             '−' | '-' => {
                 let previo = self.caracter_antes_del_ultimo();
-                let es_unario =
-                    previo.is_none() || es_operador_binario(previo.unwrap()) || previo == Some('(');
+                let es_unario = previo.is_none()
+                    || previo.is_some_and(es_operador_binario)
+                    || previo == Some('(')
+                    || (previo == Some('|') && self.expresion.matches('|').count() % 2 == 1);
                 if es_unario {
                     if operador != '−' {
                         // Quitar el menos unario y cambiar el operador anterior.
@@ -266,7 +300,9 @@ impl CalculadoraApp {
                             self.expresion.push(operador);
                         }
                     }
-                } else if operador != '−' {
+                } else if operador == '−' {
+                    self.expresion.push('−');
+                } else {
                     self.expresion.pop();
                     self.expresion.push(operador);
                 }
@@ -284,10 +320,15 @@ impl CalculadoraApp {
 
     fn pulsar_coma(&mut self) {
         self.aviso_copiado = false;
-        if self.error.is_some() {
+        self.preparar_para_escribir();
+        if self
+            .expresion
+            .chars()
+            .last()
+            .is_some_and(|c| matches!(c, 'π' | 'e' | '%' | '²' | ')'))
+        {
             return;
         }
-        self.preparar_para_escribir();
         match self.rango_numero_actual() {
             Some((inicio, fin)) => {
                 let actual = &self.expresion[inicio..fin];
@@ -299,7 +340,8 @@ impl CalculadoraApp {
                 // Tras un operador o un paréntesis, la coma empieza `0,…`.
                 let ultimo = self.expresion.chars().last();
                 let tras_operador = ultimo.is_none()
-                    || matches!(ultimo, Some('+' | '−' | '-' | '×' | '÷' | '^' | '('));
+                    || matches!(ultimo, Some('+' | '−' | '-' | '×' | '÷' | '^' | '('))
+                    || (ultimo == Some('|') && self.expresion.matches('|').count() % 2 == 1);
                 if tras_operador {
                     self.expresion.push_str("0,");
                 }
@@ -353,7 +395,6 @@ impl CalculadoraApp {
         self.aviso_copiado = false;
         self.expresion.clear();
         self.ultima_expresion.clear();
-        self.ultimo_resultado = None;
         self.recien_calculado = false;
         self.error = None;
     }
@@ -396,44 +437,50 @@ impl CalculadoraApp {
     /// cuando es unario (al principio o tras un operador): así `√`
     /// sobre `−9` produce `√(−9)` y `|x|` sobre `−7` produce `|−7|`.
     fn rango_para_envolver(&self) -> Option<(usize, usize)> {
-        let (inicio, fin) = self.rango_numero_actual()?;
-        let antes: Vec<(usize, char)> = self.expresion[..inicio].char_indices().collect();
-        if let Some((indice_menos, '−' | '-')) = antes.last() {
-            let previo = antes.get(antes.len().saturating_sub(2)).map(|(_, c)| *c);
-            let es_unario = previo.is_none()
+        let (inicio, fin) = self.rango_ultimo_factor()?;
+        let mut antes = self.expresion[..inicio].char_indices().rev();
+        if let Some((indice_menos, '−' | '-')) = antes.next() {
+            let previo = antes.next().map(|(_, c)| c);
+            if previo.is_none()
                 || previo.is_some_and(es_operador_binario)
                 || previo == Some('(')
-                || previo == Some('|');
-            if es_unario {
-                return Some((*indice_menos, fin));
+                || (previo == Some('|')
+                    && self.expresion[..indice_menos].matches('|').count() % 2 == 1)
+            {
+                return Some((indice_menos, fin));
             }
         }
         Some((inicio, fin))
     }
 
-    /// Rango del último «factor» (número o grupo entre paréntesis
-    /// o barras), usado por el cambio de signo.
+    /// Rango del último factor completo, incluyendo grupos, raíz y postfijos.
     fn rango_ultimo_factor(&self) -> Option<(usize, usize)> {
-        if let Some(rango) = self.rango_numero_actual() {
-            return Some(rango);
-        }
         let fin = self.expresion.len();
-        let cierre = self.expresion.chars().last()?;
-        let apertura = match cierre {
-            ')' => '(',
-            '|' => '|',
-            _ => return None,
-        };
-        let mut profundidad = 0i32;
-        for (indice, c) in self.expresion.char_indices().rev() {
-            if c == cierre {
-                profundidad += 1;
-            } else if c == apertura {
-                profundidad -= 1;
-                if profundidad == 0 {
-                    return Some((indice, fin));
+        let base = self.expresion.trim_end_matches(['%', '²']);
+        let cierre = base.chars().last()?;
+        if cierre == ')' {
+            let mut profundidad = 0;
+            for (indice, c) in base.char_indices().rev() {
+                if c == ')' {
+                    profundidad += 1;
+                } else if c == '(' {
+                    profundidad -= 1;
+                    if profundidad == 0 {
+                        let inicio = match base[..indice].char_indices().next_back() {
+                            Some((previo, '√')) => previo,
+                            _ => indice,
+                        };
+                        return Some((inicio, fin));
+                    }
                 }
             }
+        } else if cierre == '|' && base.matches('|').count() % 2 == 0 {
+            return base.char_indices().find_map(|(inicio, c)| {
+                (c == '|' && matches!(analizar(&base[inicio..]), Ok(Expr::ValorAbsoluto(_))))
+                    .then_some((inicio, fin))
+            });
+        } else if cierre.is_ascii_digit() || matches!(cierre, 'π' | 'e' | ',' | '.') {
+            return self.rango_numero_actual();
         }
         None
     }
@@ -448,6 +495,7 @@ impl CalculadoraApp {
                 let negado = -resultado;
                 self.ultimo_resultado = Some(negado);
                 self.expresion = texto_plano(negado);
+                self.ultima_expresion.clear();
             }
             return;
         }
@@ -456,6 +504,10 @@ impl CalculadoraApp {
             return;
         }
         let Some((inicio, _fin)) = self.rango_ultimo_factor() else {
+            // Alternar una entrada negativa que aún no contiene un número.
+            if self.expresion == "−" {
+                self.expresion.clear();
+            }
             return;
         };
         // ¿Hay un menos unario justo delante del factor?
@@ -470,7 +522,8 @@ impl CalculadoraApp {
                 let es_unario = previo.is_none()
                     || previo.is_some_and(es_operador_binario)
                     || previo == Some('(')
-                    || previo == Some('|');
+                    || (previo == Some('|')
+                        && self.expresion[..indice_menos].matches('|').count() % 2 == 1);
                 es_unario.then_some(indice_menos)
             }
             _ => None,
@@ -534,7 +587,11 @@ impl CalculadoraApp {
         }
         if self.recien_calculado {
             if let Some(resultado) = self.ultimo_resultado {
-                self.expresion = format!("{}²", texto_plano(resultado));
+                self.expresion = if resultado < 0.0 {
+                    format!("({})²", texto_plano(resultado))
+                } else {
+                    format!("{}²", texto_plano(resultado))
+                };
                 self.recien_calculado = false;
             }
             return;
@@ -542,7 +599,15 @@ impl CalculadoraApp {
         if let Some(ultimo) = self.expresion.chars().last()
             && (ultimo.is_ascii_digit() || matches!(ultimo, ')' | '%' | '²' | 'π' | 'e' | '|'))
         {
-            self.expresion.push('²');
+            if let Some((inicio, fin)) = self.rango_para_envolver()
+                && self.expresion[inicio..fin].starts_with(['−', '-'])
+            {
+                let trozo = self.expresion[inicio..fin].to_owned();
+                self.expresion
+                    .replace_range(inicio..fin, &format!("({trozo})²"));
+            } else {
+                self.expresion.push('²');
+            }
         }
     }
 
@@ -561,8 +626,12 @@ impl CalculadoraApp {
         match self.rango_para_envolver() {
             Some((inicio, fin)) => {
                 let trozo = self.expresion[inicio..fin].to_owned();
-                self.expresion
-                    .replace_range(inicio..fin, &format!("1÷({trozo})"));
+                let inverso = if inicio == 0 {
+                    format!("1÷({trozo})")
+                } else {
+                    format!("(1÷({trozo}))")
+                };
+                self.expresion.replace_range(inicio..fin, &inverso);
             }
             None => self.expresion.push_str("1÷("),
         }
@@ -591,8 +660,12 @@ impl CalculadoraApp {
         match self.rango_para_envolver() {
             Some((inicio, fin)) => {
                 let trozo = self.expresion[inicio..fin].to_owned();
-                self.expresion
-                    .replace_range(inicio..fin, &format!("|{trozo}|"));
+                let absoluto = if trozo.contains('|') {
+                    format!("|({trozo})|")
+                } else {
+                    format!("|{trozo}|")
+                };
+                self.expresion.replace_range(inicio..fin, &absoluto);
             }
             None => {
                 if let Some((inicio, fin)) = self.rango_ultimo_factor() {
@@ -618,8 +691,14 @@ impl CalculadoraApp {
             }
             return;
         }
-        self.expresion.push_str(base);
-        self.expresion.push_str("^(");
+        if let Some((inicio, fin)) = self.rango_para_envolver() {
+            let trozo = self.expresion[inicio..fin].to_owned();
+            self.expresion
+                .replace_range(inicio..fin, &format!("{base}^({trozo})"));
+        } else {
+            self.expresion.push_str(base);
+            self.expresion.push_str("^(");
+        }
     }
 
     fn pulsar_ans(&mut self) {
@@ -627,18 +706,15 @@ impl CalculadoraApp {
         let Some(resultado) = self.ultimo_resultado else {
             return;
         };
-        self.preparar_para_escribir_sin_perder_ans();
-        self.expresion.push_str(&texto_plano(resultado));
-    }
-
-    /// Como [`Self::preparar_para_escribir`], pero conserva el último
-    /// resultado para poder insertarlo con el botón `Ans`.
-    fn preparar_para_escribir_sin_perder_ans(&mut self) {
-        if self.recien_calculado || self.error.is_some() {
-            self.expresion.clear();
-            self.ultima_expresion.clear();
-            self.recien_calculado = false;
-            self.error = None;
+        self.preparar_para_escribir();
+        if self.rango_ultimo_factor().is_some() {
+            self.expresion.push('×');
+        }
+        if resultado < 0.0 {
+            self.expresion
+                .push_str(&format!("({})", texto_plano(resultado)));
+        } else {
+            self.expresion.push_str(&texto_plano(resultado));
         }
     }
 
@@ -712,7 +788,37 @@ impl CalculadoraApp {
         if self.error.is_some() {
             return String::new();
         }
-        self.texto_pantalla_grande()
+        let valor = if self.recien_calculado {
+            self.ultimo_resultado
+        } else {
+            evaluar_expresion(&self.expresion).ok()
+        };
+        valor.map(formatear_resultado).unwrap_or_default()
+    }
+
+    fn copiar_resultado(&mut self, ctx: &Context) {
+        let texto = self.resultado_para_copiar();
+        if texto.is_empty() {
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            ctx.copy_text(texto);
+            self.aviso_copiado = true;
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = ctx;
+            self.aviso_copiado = self
+                .android_app
+                .as_ref()
+                .is_some_and(|app| crate::android_clipboard::copiar(app, &texto).is_ok());
+            self.aviso_portapapeles = if self.aviso_copiado {
+                None
+            } else {
+                Some("No se pudo copiar")
+            };
+        }
     }
 
     fn cargar_del_historial(&mut self, expresion: &str, resultado: f64) {
@@ -741,13 +847,8 @@ impl CalculadoraApp {
                         self.tecla_caracter(c);
                     }
                 }
-                Event::Paste(texto) => {
-                    for c in texto.chars() {
-                        if !c.is_control() {
-                            self.tecla_caracter(c);
-                        }
-                    }
-                }
+                Event::Paste(texto) => self.pegar_expresion(&texto),
+                Event::Copy => self.copiar_resultado(ctx),
                 Event::Key {
                     key,
                     pressed: true,
@@ -762,6 +863,38 @@ impl CalculadoraApp {
                 },
                 _ => {}
             }
+        }
+    }
+
+    /// Pegar una expresión literal: nunca convertir texto inválido en otra operación.
+    fn pegar_expresion(&mut self, texto: &str) {
+        self.aviso_copiado = false;
+        self.aviso_portapapeles = None;
+        if texto.trim().is_empty() {
+            return;
+        }
+        if texto.len() > MAX_EXPRESION_BYTES {
+            self.error = Some(ErrorCalculadora::ExpresionDemasiadoLarga.to_string());
+            return;
+        }
+        let texto = texto.trim().replace(['\n', '\r', '\t'], " ");
+        let texto = texto.replace('*', "×").replace('/', "÷");
+        let candidata = if self.recien_calculado || self.error.is_some() {
+            texto
+        } else {
+            format!("{}{texto}", self.expresion)
+        };
+        match analizar(&candidata) {
+            Ok(_) => {
+                self.preparar_para_escribir();
+                self.expresion = if candidata.contains(['e', 'E']) {
+                    let numero = candidata.replace(',', ".").replace('−', "-").parse::<f64>();
+                    numero.map(texto_plano).unwrap_or(candidata)
+                } else {
+                    candidata
+                };
+            }
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
@@ -810,88 +943,115 @@ impl CalculadoraApp {
 
     fn ui_barra_superior(&mut self, ui: &mut Ui) {
         let tema = self.tema();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             // Sin título interno: ya lo muestra la barra de la ventana
             // del sistema, y así los cuatro botones caben sin solaparse.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let ctx = ui.ctx().clone();
+            ui.with_layout(
+                Layout::right_to_left(Align::Center).with_main_wrap(true),
+                |ui| {
+                    let ctx = ui.ctx().clone();
 
-                // Botón de ajustes (⚙): cambia entre modo oscuro y claro.
-                let texto_ajustes = if self.modo_claro {
-                    "Cambiar a modo oscuro"
-                } else {
-                    "Cambiar a modo claro"
-                };
-                let respuesta = ui.add(
-                    egui::Button::new(RichText::new("⚙").size(18.0).color(tema.texto))
-                        .fill(tema.fondo_pantalla)
-                        .min_size(egui::vec2(40.0, 34.0))
-                        .corner_radius(10.0),
-                );
-                let respuesta = respuesta.on_hover_text(texto_ajustes);
-                if respuesta.clicked() {
-                    respuesta.surrender_focus();
-                    self.alternar_modo();
-                    aplicar_visuals(&ctx, self.modo_claro);
-                    // Repintar ya para que ningún panel se quede con la paleta anterior.
-                    ctx.request_repaint();
-                }
-
-                let texto_copiar = if self.aviso_copiado {
-                    "¡Copiado!"
-                } else {
-                    "Copiar resultado"
-                };
-                let respuesta = ui.add(
-                    egui::Button::new(RichText::new(texto_copiar).size(14.0).color(tema.texto))
-                        .fill(tema.fondo_pantalla)
-                        .min_size(egui::vec2(0.0, 34.0))
-                        .corner_radius(10.0),
-                );
-                if respuesta.clicked() {
-                    respuesta.surrender_focus();
-                    let texto = self.resultado_para_copiar();
-                    if !texto.is_empty() {
-                        ctx.copy_text(texto);
-                        self.aviso_copiado = true;
+                    // Botón de ajustes (⚙): cambia entre modo oscuro y claro.
+                    let texto_ajustes = if self.modo_claro {
+                        "Cambiar a modo oscuro"
+                    } else {
+                        "Cambiar a modo claro"
+                    };
+                    let respuesta = ui.add(
+                        egui::Button::new(RichText::new("⚙").size(18.0).color(tema.texto))
+                            .fill(tema.fondo_pantalla)
+                            .min_size(egui::vec2(40.0, 34.0))
+                            .corner_radius(10.0),
+                    );
+                    let respuesta = respuesta.on_hover_text(texto_ajustes);
+                    if respuesta.clicked() {
+                        respuesta.surrender_focus();
+                        self.alternar_modo();
+                        aplicar_visuals(&ctx, self.modo_claro);
+                        // Repintar ya para que ningún panel se quede con la paleta anterior.
+                        ctx.request_repaint();
                     }
-                }
 
-                let relleno_historial = if self.mostrar_historial {
-                    MORADO
-                } else {
-                    tema.fondo_pantalla
-                };
-                let respuesta = ui.add(
-                    egui::Button::new(RichText::new("Historial").size(14.0).color(tema.texto))
-                        .fill(relleno_historial)
-                        .min_size(egui::vec2(0.0, 34.0))
-                        .corner_radius(10.0),
-                );
-                if respuesta.clicked() {
-                    respuesta.surrender_focus();
-                    self.mostrar_historial = !self.mostrar_historial;
-                    self.ajustar_tamano_ventana(&ctx);
-                }
+                    let texto_copiar = if self.aviso_copiado {
+                        "¡Copiado!"
+                    } else if ui.available_width() < 280.0 {
+                        "Copiar"
+                    } else {
+                        "Copiar resultado"
+                    };
+                    let respuesta = ui.add(
+                        egui::Button::new(RichText::new(texto_copiar).size(14.0).color(tema.texto))
+                            .fill(tema.fondo_pantalla)
+                            .min_size(egui::vec2(0.0, 34.0))
+                            .corner_radius(10.0),
+                    );
+                    if respuesta.clicked() {
+                        respuesta.surrender_focus();
+                        self.copiar_resultado(&ctx);
+                    }
 
-                let relleno_cientifico = if self.mostrar_cientifico {
-                    MORADO
-                } else {
-                    tema.fondo_pantalla
-                };
-                let respuesta = ui.add(
-                    egui::Button::new(RichText::new("Científico").size(14.0).color(tema.texto))
-                        .fill(relleno_cientifico)
-                        .min_size(egui::vec2(0.0, 34.0))
-                        .corner_radius(10.0),
-                );
-                if respuesta.clicked() {
-                    respuesta.surrender_focus();
-                    self.mostrar_cientifico = !self.mostrar_cientifico;
-                    self.ajustar_tamano_ventana(&ctx);
-                }
-            });
+                    #[cfg(target_os = "android")]
+                    {
+                        let respuesta = ui.add(
+                            egui::Button::new(RichText::new("Pegar").size(14.0).color(tema.texto))
+                                .fill(tema.fondo_pantalla)
+                                .min_size(egui::vec2(0.0, 34.0))
+                                .corner_radius(10.0),
+                        );
+                        if respuesta.clicked() {
+                            respuesta.surrender_focus();
+                            let texto = self
+                                .android_app
+                                .as_ref()
+                                .and_then(|app| crate::android_clipboard::pegar(app).ok())
+                                .flatten();
+                            if let Some(texto) = texto {
+                                self.pegar_expresion(&texto);
+                            } else {
+                                self.aviso_portapapeles = Some("No hay texto para pegar");
+                            }
+                        }
+                    }
+
+                    let relleno_historial = if self.mostrar_historial {
+                        MORADO
+                    } else {
+                        tema.fondo_pantalla
+                    };
+                    let respuesta = ui.add(
+                        egui::Button::new(RichText::new("Historial").size(14.0).color(tema.texto))
+                            .fill(relleno_historial)
+                            .min_size(egui::vec2(0.0, 34.0))
+                            .corner_radius(10.0),
+                    );
+                    if respuesta.clicked() {
+                        respuesta.surrender_focus();
+                        self.mostrar_historial = !self.mostrar_historial;
+                        self.ajustar_tamano_ventana(&ctx);
+                    }
+
+                    let relleno_cientifico = if self.mostrar_cientifico {
+                        MORADO
+                    } else {
+                        tema.fondo_pantalla
+                    };
+                    let respuesta = ui.add(
+                        egui::Button::new(RichText::new("Científico").size(14.0).color(tema.texto))
+                            .fill(relleno_cientifico)
+                            .min_size(egui::vec2(0.0, 34.0))
+                            .corner_radius(10.0),
+                    );
+                    if respuesta.clicked() {
+                        respuesta.surrender_focus();
+                        self.mostrar_cientifico = !self.mostrar_cientifico;
+                        self.ajustar_tamano_ventana(&ctx);
+                    }
+                },
+            );
         });
+        if let Some(aviso) = self.aviso_portapapeles {
+            ui.label(RichText::new(aviso).size(12.0).color(tema.error_suave));
+        }
     }
 
     fn ui_historial(&mut self, ui: &mut Ui) {
@@ -915,6 +1075,7 @@ impl CalculadoraApp {
         } else {
             let entradas = self.historial.entradas().to_vec();
             ScrollArea::vertical()
+                .max_height((ui.available_height() - 58.0).max(48.0))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for entrada in entradas.iter().rev() {
@@ -1087,15 +1248,12 @@ impl CalculadoraApp {
         let total_filas = filas.len() as f32;
         let alto_disponible = ui.available_height();
         let alto_fila =
-            ((alto_disponible - spacing.y * (total_filas - 1.0)) / total_filas).max(34.0);
+            ((alto_disponible - spacing.y * (total_filas - 1.0)) / total_filas).max(38.0);
 
-        for (indice_fila, fila) in filas.iter().enumerate() {
-            if indice_fila > 0 {
-                ui.add_space(spacing.y);
-            }
+        for fila in &filas {
             let ancho_total = ui.available_width();
             let columnas = fila.len() as f32;
-            let ancho_boton = ((ancho_total - spacing.x * (columnas - 1.0)) / columnas).max(34.0);
+            let ancho_boton = ((ancho_total - spacing.x * (columnas - 1.0)) / columnas).max(1.0);
             let tamano = egui::vec2(ancho_boton, alto_fila);
 
             let mut pulsado: Option<Accion> = None;
@@ -1114,9 +1272,11 @@ impl CalculadoraApp {
     }
 }
 
-impl eframe::App for CalculadoraApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.procesar_teclado(ui.ctx());
+impl CalculadoraApp {
+    fn dibujar(&mut self, ui: &mut Ui) {
+        if ui.ctx().current_pass_index() == 0 {
+            self.procesar_teclado(ui.ctx());
+        }
 
         // Pantalla estrecha (móvil): el historial no puede ser un panel
         // lateral de 205 px, así que va debajo de la calculadora.
@@ -1162,7 +1322,7 @@ impl eframe::App for CalculadoraApp {
                         .fill(self.tema().fondo_panel)
                         .inner_margin(egui::Margin::same(12)),
                 )
-                .default_size(220.0)
+                .default_size((ui.available_size().y * 0.30).clamp(110.0, 220.0))
                 .show(ui, |ui| {
                     self.ui_historial(ui);
                 });
@@ -1175,10 +1335,20 @@ impl eframe::App for CalculadoraApp {
                     .inner_margin(egui::Margin::same(14)),
             )
             .show(ui, |ui| {
-                self.ui_pantalla(ui);
-                ui.add_space(12.0);
-                self.ui_botones(ui);
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.ui_pantalla(ui);
+                        ui.add_space(12.0);
+                        self.ui_botones(ui);
+                    });
             });
+    }
+}
+
+impl eframe::App for CalculadoraApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.dibujar(ui);
     }
 }
 
@@ -1419,5 +1589,227 @@ mod pruebas {
         app.ejecutar(Accion::Digito('2'));
         assert!(app.error.is_none());
         assert_eq!(app.expresion, "2");
+    }
+
+    #[test]
+    fn ans_conserva_el_ultimo_resultado_y_no_concatena() {
+        let mut app = CalculadoraApp::default();
+        escribir(&mut app, "2+3");
+        app.ejecutar(Accion::Igual);
+        app.ejecutar(Accion::Limpiar);
+        escribir(&mut app, "2+");
+        app.ejecutar(Accion::Ans);
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "7");
+
+        escribir(&mut app, "3");
+        app.ejecutar(Accion::Ans);
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "21");
+    }
+
+    #[test]
+    fn operaciones_sobre_resultados_negativos_y_factores() {
+        let mut app = CalculadoraApp::default();
+        escribir(&mut app, "-3");
+        app.ejecutar(Accion::Igual);
+        app.ejecutar(Accion::Cuadrado);
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "9");
+        app.ejecutar(Accion::Limpiar);
+        escribir(&mut app, "-3");
+        app.ejecutar(Accion::Igual);
+        app.ejecutar(Accion::Potencia);
+        escribir(&mut app, "2");
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "9");
+        escribir(&mut app, "8÷2");
+        app.ejecutar(Accion::Inverso);
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "16");
+        escribir(&mut app, "2");
+        app.ejecutar(Accion::DiezPotencia);
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "100");
+    }
+
+    #[test]
+    fn dos_signos_menos_y_valor_absoluto_cerrado() {
+        let mut app = CalculadoraApp::default();
+        escribir(&mut app, "10--3");
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "13");
+        app.ejecutar(Accion::Limpiar);
+        escribir(&mut app, "-7");
+        app.ejecutar(Accion::Absoluto);
+        escribir(&mut app, "+2");
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "9");
+    }
+
+    #[test]
+    fn recuperacion_decimal_y_portapapeles_literal() {
+        let mut app = CalculadoraApp::default();
+        escribir(&mut app, "1÷0");
+        app.ejecutar(Accion::Igual);
+        escribir(&mut app, ",5+2");
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.texto_pantalla_grande(), "2,5");
+        app.pegar_expresion("1,5e-8");
+        app.ejecutar(Accion::Igual);
+        assert_eq!(app.resultado_para_copiar(), "1,5e-8");
+        app.pegar_expresion("12abc3");
+        assert!(app.error.is_some());
+        assert_eq!(app.resultado_para_copiar(), "");
+        escribir(&mut app, "2+");
+        assert_eq!(app.resultado_para_copiar(), "");
+    }
+
+    use eframe::egui::{
+        self, Context, Event, FullOutput, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2,
+    };
+
+    fn cuadro(
+        app: &mut CalculadoraApp,
+        ctx: &Context,
+        tamano: Vec2,
+        eventos: Vec<Event>,
+    ) -> FullOutput {
+        let mut salida = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, tamano)),
+                events: eventos,
+                focused: true,
+                ..Default::default()
+            },
+            |ui| app.dibujar(ui),
+        );
+        salida.textures_delta.clear();
+        salida
+    }
+
+    fn centro_texto(output: &FullOutput, texto: &str) -> Option<Pos2> {
+        fn buscar(shape: &egui::Shape, texto: &str, clip: Rect) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == texto => {
+                    let centro = t.visual_bounding_rect().center();
+                    clip.contains(centro).then_some(centro)
+                }
+                egui::Shape::Vec(shapes) => {
+                    shapes.iter().rev().find_map(|s| buscar(s, texto, clip))
+                }
+                _ => None,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|s| buscar(&s.shape, texto, s.clip_rect))
+    }
+
+    fn clicar(app: &mut CalculadoraApp, ctx: &Context, tamano: Vec2, texto: &str) -> FullOutput {
+        let output = cuadro(app, ctx, tamano, vec![]);
+        let pos =
+            centro_texto(&output, texto).unwrap_or_else(|| panic!("No está visible: {texto}"));
+        let _ = cuadro(app, ctx, tamano, vec![Event::PointerMoved(pos)]);
+        let _ = cuadro(
+            app,
+            ctx,
+            tamano,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        cuadro(
+            app,
+            ctx,
+            tamano,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            }],
+        )
+    }
+
+    #[test]
+    fn interfaz_real_teclado_ratón_historial_y_copia() {
+        let ctx = Context::default();
+        super::configurar_fuentes(&ctx);
+        let mut app = CalculadoraApp::default();
+        let tamano = egui::vec2(430.0, 680.0);
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::Text("2+3×4=".into())]);
+        assert_eq!(app.texto_pantalla_grande(), "14");
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::Text("(2+3)×4=".into())]);
+        assert_eq!(app.texto_pantalla_grande(), "20");
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::Text("1,5+2=".into())]);
+        assert_eq!(app.texto_pantalla_grande(), "3,5");
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::Text("1÷0=".into())]);
+        assert!(app.error.is_some());
+        for tecla in ["2", "+", "3", "="] {
+            let _ = clicar(&mut app, &ctx, tamano, tecla);
+        }
+        assert_eq!(app.texto_pantalla_grande(), "5");
+        let salida = clicar(&mut app, &ctx, tamano, "Copiar resultado");
+        assert!(
+            salida
+                .platform_output
+                .commands
+                .contains(&egui::OutputCommand::CopyText("5".into()))
+        );
+        let _ = clicar(&mut app, &ctx, tamano, "Historial");
+        assert!(app.mostrar_historial);
+        let grande = egui::vec2(660.0, 680.0);
+        let _ = clicar(&mut app, &ctx, grande, "2+3×4\n= 14");
+        assert_eq!(app.texto_pantalla_grande(), "14");
+        let _ = clicar(&mut app, &ctx, grande, "Borrar historial");
+        assert!(app.historial.esta_vacio());
+    }
+
+    #[test]
+    fn interfaz_estrecha_con_historial_y_cientifico() {
+        let ctx = Context::default();
+        super::configurar_fuentes(&ctx);
+        let mut app = CalculadoraApp::default();
+        let tamano = egui::vec2(300.0, 540.0);
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::Text("1+2=".into())]);
+        let _ = clicar(&mut app, &ctx, tamano, "Científico");
+        assert!(app.mostrar_cientifico);
+        let _ = clicar(&mut app, &ctx, tamano, "Historial");
+        assert!(app.mostrar_historial);
+        let salida = cuadro(&mut app, &ctx, tamano, vec![]);
+        assert!(centro_texto(&salida, "Borrar historial").is_some());
+        // Desplazar el teclado científico hasta que el botón = sea accesible.
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::Text("2+2".into())]);
+        let pos = egui::pos2(150.0, 250.0);
+        let _ = cuadro(&mut app, &ctx, tamano, vec![Event::PointerMoved(pos)]);
+        let mut visible = false;
+        for _ in 0..15 {
+            let salida = cuadro(
+                &mut app,
+                &ctx,
+                tamano,
+                vec![Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -180.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+            if centro_texto(&salida, "=").is_some() {
+                visible = true;
+                break;
+            }
+        }
+        assert!(visible, "El botón igual no se alcanza al desplazar");
+        let _ = clicar(&mut app, &ctx, tamano, "=");
+        assert!(app.recien_calculado);
+        assert_eq!(app.texto_pantalla_grande(), "4");
     }
 }

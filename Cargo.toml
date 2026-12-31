@@ -23,8 +23,8 @@ eframe = { version = "0.38", default-features = false, features = [
     "x11",
 ] }
 
-# Portapapeles solo en escritorio: en Android el botón copiar no lo necesita
-# y arboard no aporta nada allí.
+# Portapapeles de escritorio mediante eframe. Android usa ClipboardManager
+# con JNI y no compila arboard.
 [target.'cfg(not(target_os = "android"))'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["clipboard"] }
 
@@ -32,6 +32,7 @@ eframe = { version = "0.38", default-features = false, features = ["clipboard"] 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
 android_logger = "0.15"
+jni = "0.22.5"
 log = "0.4"
 
 [target.'cfg(windows)'.build-dependencies]

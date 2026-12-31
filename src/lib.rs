@@ -7,6 +7,9 @@
 //!
 //! No necesita internet ni envía datos a ningún sitio.
 
+#[cfg(target_os = "android")]
+mod android_clipboard;
+
 pub mod app;
 pub mod calc;
 pub mod history;
@@ -38,6 +41,7 @@ pub fn run() {
 
     if let Err(error) = resultado {
         eprintln!("No se pudo iniciar la calculadora: {error}");
+        std::process::exit(1);
     }
 }
 
@@ -52,7 +56,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     );
 
     let opciones = eframe::NativeOptions {
-        android_app: Some(app),
+        android_app: Some(app.clone()),
         viewport: eframe::egui::ViewportBuilder::default().with_title("RustyCalculator"),
         ..Default::default()
     };
@@ -60,7 +64,7 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     if let Err(error) = eframe::run_native(
         "RustyCalculator",
         opciones,
-        Box::new(|cc| Ok(Box::new(app::CalculadoraApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(app::CalculadoraApp::new_android(cc, app)))),
     ) {
         log::error!("No se pudo iniciar la calculadora: {error}");
     }

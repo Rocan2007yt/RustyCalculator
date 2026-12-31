@@ -113,6 +113,7 @@ fn formato_en_espanol() {
     assert_eq!(formatear_resultado(0.5), "0,5");
     assert_eq!(formatear_resultado(2.25), "2,25");
     assert_eq!(formatear_resultado(0.30000000000000004), "0,3");
+    assert_eq!(formatear_resultado(123_456_789_120.4), "123456789120");
     // Notación científica solo en extremos.
     let grande = formatear_resultado(1.23456789e20);
     assert!(grande.contains('e'), "obtenido: {grande}");
@@ -126,4 +127,32 @@ fn texto_plano_sirve_para_seguir_calculando() {
     assert_eq!(texto_plano(5.0), "5");
     assert_eq!(texto_plano(0.5), "0,5");
     assert_eq!(valor(&format!("{}+1", texto_plano(0.5))), 1.5);
+}
+
+#[test]
+fn notacion_cientifica_se_puede_reutilizar() {
+    assert_eq!(valor("1,5e-8"), 1.5e-8);
+    assert_eq!(valor("1,5E+3+2"), 1502.0);
+    assert_eq!(valor("2×e-3"), 2.0 * std::f64::consts::E - 3.0);
+    let pequeno = 0.000000123456789012;
+    assert!((valor(&formatear_resultado(pequeno)) - pequeno).abs() < 1e-18);
+}
+
+#[test]
+fn no_se_interpretan_separadores_invalidos_como_multiplicacion() {
+    for texto in ["1,2,3", "1.2.3", "5..2", "1 2"] {
+        assert!(evaluar_expresion(texto).is_err(), "{texto}");
+    }
+}
+
+#[test]
+fn entradas_muy_largas_no_desbordan_la_pila() {
+    let texto = "-".repeat(300) + "1";
+    assert_eq!(error(&texto), ErrorCalculadora::ExpresionDemasiadoLarga);
+    let texto = format!("{}1{}", "(".repeat(300), ")".repeat(300));
+    assert_eq!(error(&texto), ErrorCalculadora::ExpresionDemasiadoLarga);
+    assert_eq!(
+        error(&"9".repeat(5000)),
+        ErrorCalculadora::ExpresionDemasiadoLarga
+    );
 }
