@@ -10,6 +10,9 @@ fn main() {
     }
     let mut resource = winres::WindowsResource::new();
     resource.set_icon("assets/icon.ico");
+    resource.set("ProductName", "RustyCalculator");
+    resource.set("FileDescription", "RustyCalculator");
+    resource.set("CompanyName", "ROCANSTUDIO");
     resource
         .compile()
         .expect("no se pudo incrustar assets/icon.ico en el .exe");

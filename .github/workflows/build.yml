@@ -1,112 +1,335 @@
-name: Build
-
+# Artifact-only build; release publication is a separate manual workflow.
+name: Build release candidates
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
+    branches: ["fix/release-v*"]
   workflow_dispatch:
-
 permissions:
   contents: read
-
+concurrency:
+  group: calculator-build-${{ github.ref }}
+  cancel-in-progress: false
 env:
   CARGO_TERM_COLOR: always
-
 jobs:
-  test:
-    name: Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  build-windows:
+    name: Windows x64 (Setup.exe + portable ZIP)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo test --locked
+      - run: cargo build --release --locked --bin rustycalculator
+      - name: Fetch pinned free NSIS 3.13 distribution
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $archive = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          $expected = 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+          $urls = @(
+            'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip',
+            'https://pilotfiber.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip',
+            'https://deac-ams.dl.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13.zip'
+          )
+          $verified = $false
+          foreach ($url in $urls) {
+            curl.exe --fail --location --retry 2 --max-time 120 --output $archive $url
+            if ($LASTEXITCODE -eq 0 -and (Test-Path $archive)) {
+              if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expected) {
+                $verified = $true
+                break
+              }
+            }
+            Remove-Item $archive -Force -ErrorAction SilentlyContinue
+          }
+          if (-not $verified) { throw 'NSIS archive download/checksum failed' }
+          Expand-Archive $archive -DestinationPath $env:RUNNER_TEMP -Force
+          $nsis = Join-Path $env:RUNNER_TEMP 'nsis-3.13'
+          if (-not (Test-Path "$nsis\Bin\makensis.exe")) { throw 'NSIS compiler missing' }
+          "NSIS_ROOT=$nsis" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          & "$nsis\Bin\makensis.exe" /VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS compiler failed' }
+      - name: Package Setup.exe and portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $pkg = "RustyCalculator-v$version-windows-x64"
+          New-Item -ItemType Directory -Force dist, windows-payload | Out-Null
+          Copy-Item target/release/rustycalculator.exe windows-payload/
+          Copy-Item README.md, LICENSE windows-payload/
+          if ((Get-Item windows-payload/rustycalculator.exe).VersionInfo.ProductVersion -ne $version) { throw 'Executable version mismatch' }
+          Compress-Archive -Path 'windows-payload/*' -DestinationPath "dist/$pkg-portable.zip" -Force
+          Copy-Item "$env:NSIS_ROOT\COPYING" windows-payload/NSIS-LICENSE.txt
+          $payload = Join-Path $PWD.Path 'windows-payload'
+          $output = Join-Path $PWD.Path "dist/$pkg-Setup.exe"
+          $icon = Join-Path $PWD.Path 'assets/icon.ico'
+          $makensis = Join-Path $env:NSIS_ROOT 'Bin/makensis.exe'
+          & $makensis /V3 "/DAPP_VERSION=$version" "/DPAYLOAD_DIR=$payload" "/DOUTPUT_FILE=$output" "/DICON_FILE=$icon" packaging/windows/setup.nsi
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $output)) { throw "NSIS error $LASTEXITCODE" }
+          if ((Get-Item $output).VersionInfo.ProductVersion -ne $version) { throw 'Installer version mismatch' }
+          Expand-Archive "dist/$pkg-portable.zip" -DestinationPath "$env:RUNNER_TEMP\calculator-portable" -Force
+          if (-not (Test-Path "$env:RUNNER_TEMP\calculator-portable\rustycalculator.exe")) { throw 'ZIP missing executable' }
+      - name: Smoke install and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem dist/*-Setup.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Setup failed $($p.ExitCode)" }
+          $appdir = Join-Path $env:LOCALAPPDATA 'Programs\RustyCalculator'
+          if (-not (Test-Path "$appdir\rustycalculator.exe")) { throw 'Not installed' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RustyCalculator\RustyCalculator.lnk")) { throw 'Start menu shortcut missing' }
+          $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\io.github.rocan2007yt.rustycalculator'
+          if (-not (Test-Path $regPath)) { throw 'Uninstall registration missing' }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          if ((Get-ItemProperty $regPath).DisplayVersion -ne $version) { throw 'Registry version mismatch' }
+          function Test-CalculatorWindow($exe, $label, $forceDx12) {
+            $log = Join-Path $env:RUNNER_TEMP "calculator-startup-$label.log"
+            $env:RUSTYCALCULATOR_STARTUP_LOG = $log
+            if ($forceDx12) { $env:RUSTYCALCULATOR_RENDERER = 'dx12' }
+            $app = Start-Process $exe -PassThru
+            try {
+              $visible = $false
+              for ($attempt=0; $attempt -lt 50; $attempt++) {
+                Start-Sleep -Milliseconds 500
+                $app.Refresh()
+                if ($app.HasExited) { throw "$label calculator exited early: $($app.ExitCode)" }
+                if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq 'RustyCalculator') {
+                  $visible = $true
+                  break
+                }
+              }
+              if (-not $visible) { throw "$label calculator window not visible" }
+              Start-Sleep -Seconds 2
+              $app.Refresh()
+              if ($app.HasExited) { throw "$label calculator exited after opening: $($app.ExitCode)" }
+              Write-Host "$label native window: $($app.MainWindowHandle)"
+            } finally {
+              if (Test-Path $log) { Get-Content $log }
+              if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force; $app.WaitForExit() }
+              Remove-Item Env:RUSTYCALCULATOR_STARTUP_LOG -ErrorAction SilentlyContinue
+              Remove-Item Env:RUSTYCALCULATOR_RENDERER -ErrorAction SilentlyContinue
+            }
+          }
+          Test-CalculatorWindow "$appdir\rustycalculator.exe" 'installed' $false
+          Test-CalculatorWindow "$env:RUNNER_TEMP\calculator-portable\rustycalculator.exe" 'portable' $false
+          # Exercise the fallback backend even when the runner supports OpenGL.
+          Test-CalculatorWindow "$env:RUNNER_TEMP\calculator-portable\rustycalculator.exe" 'directx12' $true
+          # Reinstall same version and ensure user-owned files survive.
+          $sentinel = Join-Path $appdir 'rocan-user-file.txt'
+          Set-Content $sentinel 'user file, preserve'
+          $upgrade = Start-Process $setup.FullName -ArgumentList '/S' -PassThru -Wait
+          if ($upgrade.ExitCode -ne 0 -or -not (Test-Path $sentinel)) { throw 'Upgrade/reinstall failed' }
+          $u = Start-Process "$appdir\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
+          for ($attempt=0; $attempt -lt 20 -and (Test-Path "$appdir\rustycalculator.exe"); $attempt++) {
+            Start-Sleep -Milliseconds 500
+          }
+          if ($u.ExitCode -ne 0 -or (Test-Path "$appdir\rustycalculator.exe") -or (Test-Path $regPath)) { throw 'Uninstall failed' }
+          if (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\RustyCalculator\RustyCalculator.lnk") { throw 'Shortcut not removed' }
+          if (-not (Test-Path $sentinel)) { throw 'Uninstall removed a user-owned file' }
+          Remove-Item $sentinel
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-windows-x64-setup
+          path: dist/*-Setup.exe
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-windows-x64-portable
+          path: dist/*-portable.zip
+          if-no-files-found: error
+          retention-days: 14
+  build-linux:
+    name: Linux x64 (DEB + AppImage)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config build-essential libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-xkb1 libssl-dev libegl1-mesa-dev libgl1-mesa-dev desktop-file-utils dpkg-dev patchelf libfuse2 imagemagick xvfb xdotool libxcursor1 libxrandr2 libxi6 libxinerama1 libx11-xcb1 libgl1-mesa-dri
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked --bin rustycalculator
+      - name: Smoke native Linux window
+        shell: bash
+        run: bash scripts/smoke-linux.sh "$PWD/target/release/rustycalculator"
+      - name: Package DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          mkdir -p dist deb-stage/DEBIAN deb-stage/usr/bin deb-stage/usr/share/applications deb-stage/usr/share/pixmaps
+          install -m755 target/release/rustycalculator deb-stage/usr/bin/rustycalculator
+          convert assets/icon.png -resize 512x512 deb-stage/usr/share/pixmaps/rustycalculator.png
+          cat > deb-stage/usr/share/applications/rustycalculator.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=RustyCalculator
+          Comment=Offline calculator
+          Exec=rustycalculator
+          Icon=rustycalculator
+          Terminal=false
+          Categories=Utility;Calculator;
+          EOF
+          desktop-file-validate deb-stage/usr/share/applications/rustycalculator.desktop
+          mkdir -p debian
+          printf 'Source: rustycalculator\nMaintainer: ROCANSTUDIO <noreply@github.com>\n\nPackage: rustycalculator\nArchitecture: amd64\nDescription: RustyCalculator\n' > debian/control
+          depends=$(dpkg-shlibdeps -O -e deb-stage/usr/bin/rustycalculator | sed -n 's/^shlibs:Depends=//p')
+          test -n "$depends"
+          # winit, xkbcommon-dl and glutin load several libraries at runtime.
+          # dpkg-shlibdeps cannot see them in the binary's DT_NEEDED list.
+          depends="$depends, libxkbcommon0, libxkbcommon-x11-0, libxcb-xkb1, libx11-6, libx11-xcb1, libxcursor1, libxrandr2, libxi6, libxinerama1, libxext6, libxrender1, libxfixes3, libwayland-client0, libwayland-cursor0, libwayland-egl1, libegl1, libgl1"
+          printf 'Package: rustycalculator\nVersion: %s\nArchitecture: amd64\nMaintainer: ROCANSTUDIO <noreply@github.com>\nSection: utils\nPriority: optional\nDepends: %s\nRecommends: libgl1-mesa-dri\nDescription: RustyCalculator\n' "$version" "$depends" > deb-stage/DEBIAN/control
+          dpkg-deb --root-owner-group --build deb-stage "dist/RustyCalculator-v${version}-linux-x64.deb"
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          test "$(dpkg-deb -f dist/*.deb Architecture)" = amd64
+          dpkg-deb -f dist/*.deb Depends | grep -q 'libxkbcommon-x11-0'
+      - name: Install and launch the DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y ./dist/*.deb
+          trap 'sudo apt-get remove -y rustycalculator' EXIT
+          bash scripts/smoke-linux.sh /usr/bin/rustycalculator
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-linux-x64-deb
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+          LDAI_NO_APPSTREAM: '1'
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          curl --fail --location --retry 3 -o linuxdeploy-x86_64.AppImage https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage
+          echo 'c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d  linuxdeploy-x86_64.AppImage' | sha256sum -c -
+          chmod +x linuxdeploy-x86_64.AppImage
+          export LDAI_OUTPUT="RustyCalculator-v${version}-linux-x64.AppImage"
+          # xkbcommon is loaded with dlopen. Include only its required runtime
+          # pair and its XCB keyboard extension; linuxdeploy resolves the rest.
+          xkbdir=/usr/lib/x86_64-linux-gnu
+          test -e "$xkbdir/libxkbcommon.so.0"
+          test -e "$xkbdir/libxkbcommon-x11.so.0"
+          test -e "$xkbdir/libxcb-xkb.so.1"
+          ./linuxdeploy-x86_64.AppImage --appdir RustyCalculator.AppDir --executable target/release/rustycalculator \
+            --library "$xkbdir/libxkbcommon.so.0" --library "$xkbdir/libxkbcommon-x11.so.0" --library "$xkbdir/libxcb-xkb.so.1" \
+            --desktop-file deb-stage/usr/share/applications/rustycalculator.desktop --icon-file deb-stage/usr/share/pixmaps/rustycalculator.png --output appimage
+          test -s "$LDAI_OUTPUT"
+          mv "$LDAI_OUTPUT" dist/
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$LDAI_OUTPUT" --appimage-extract >/dev/null && test -x squashfs-root/AppRun && test -x squashfs-root/usr/bin/rustycalculator)
+          appdir="$RUNNER_TEMP/squashfs-root"
+          test -e "$appdir/usr/lib/libxkbcommon.so.0"
+          test -e "$appdir/usr/lib/libxkbcommon-x11.so.0"
+          test -e "$appdir/usr/lib/libxcb-xkb.so.1"
+          readelf -h "$appdir/usr/lib/libxkbcommon-x11.so.0" | grep 'Machine:.*X86-64'
+          LD_LIBRARY_PATH="$appdir/usr/lib" ldd "$appdir/usr/lib/libxkbcommon-x11.so.0" | tee /tmp/calculator-xkb-deps.txt
+          if grep -q 'not found' /tmp/calculator-xkb-deps.txt; then exit 1; fi
+          bash scripts/smoke-linux.sh "$appdir/AppRun"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-linux-x64-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 14
+  build-macos:
+    name: macOS ${{ matrix.arch }} (DMG)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - runner: macos-15-intel
+            arch: x64
+            macho: x86_64
+          - runner: macos-15
+            arch: arm64
+            macho: arm64
     steps:
       - uses: actions/checkout@v4
-
-      - name: Dependencias de Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libegl1-mesa-dev libgl1-mesa-dev
-
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Formato
-        run: cargo fmt --all --check
-
-      - name: Tests
-        run: cargo test --locked
-
-  build-windows:
-    name: Build Windows (.exe)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Compilar release
-        run: cargo build --release --locked
-
-      - name: Empaquetar .exe
-        run: Copy-Item target/release/rustycalculator.exe RustyCalculator-windows-x64.exe
-
-      - uses: actions/upload-artifact@v4
         with:
-          name: RustyCalculator-windows-x64
-          path: RustyCalculator-windows-x64.exe
-
-  build-linux:
-    name: Build Linux
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Dependencias de Linux
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxfixes-dev libxcb-xfixes0-dev libxkbcommon-dev libssl-dev libegl1-mesa-dev libgl1-mesa-dev
-
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-
-      - name: Compilar release
-        run: cargo build --release --locked
-
-      - name: Empaquetar binario
+      - run: cargo test --locked
+      - run: cargo build --release --locked --bin rustycalculator
+      - name: Package DMG
         run: |
-          cp target/release/rustycalculator RustyCalculator-linux-x64
-          chmod +x RustyCalculator-linux-x64
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: RustyCalculator-linux-x64
-          path: RustyCalculator-linux-x64
-
-  build-macos:
-    name: Build macOS (.app)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Compilar release
-        run: cargo build --release --locked
-
-      - name: Crear RustyCalculator.app
-        run: |
-          chmod +x packaging/macos/build_app.sh
+          set -euo pipefail
           bash packaging/macos/build_app.sh
-          hdiutil create -volname "RustyCalculator" -srcfolder "RustyCalculator.app" -ov -format UDZO "RustyCalculator-macos-arm64.dmg"
-
+          app=RustyCalculator.app
+          binary="$app/Contents/MacOS/rustycalculator"
+          actual_arch=$(lipo -archs "$binary")
+          echo "Mach-O architecture: $actual_arch (expected ${{ matrix.macho }})"
+          if [ "$actual_arch" != "${{ matrix.macho }}" ]; then
+            echo "Unexpected Mach-O architecture" >&2
+            exit 1
+          fi
+          build_info=$(vtool -show-build "$binary")
+          printf '%s\n' "$build_info"
+          # Apple Silicon uses LC_BUILD_VERSION/minos; older Intel binaries
+          # can use LC_VERSION_MIN_MACOSX/version. Do not silently guess.
+          min_os=$(printf '%s\n' "$build_info" | awk '($1 == "minos" || $1 == "version") && !found {print $2; found=1}')
+          if ! [[ "$min_os" =~ ^[0-9]+([.][0-9]+){1,2}$ ]]; then
+            echo "Unable to determine macOS deployment target: '$min_os'" >&2
+            exit 1
+          fi
+          echo "macOS deployment target: $min_os"
+          plutil -replace LSMinimumSystemVersion -string "$min_os" "$app/Contents/Info.plist"
+          plutil -replace CFBundleExecutable -string rustycalculator "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          codesign --verify --strict --verbose=2 "$app"
+          # Launch through LaunchServices, the same bundle entry point as Finder.
+          open -n "$PWD/$app"
+          app_pid=""
+          for attempt in $(seq 1 15); do
+            app_pid=$(pgrep -n -x rustycalculator || true)
+            if [ -n "$app_pid" ]; then break; fi
+            sleep 1
+          done
+          test -n "$app_pid"
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+          sleep 3
+          kill -0 "$app_pid"
+          kill "$app_pid"
+          trap - EXIT
+          mkdir -p dist "$RUNNER_TEMP/calculator-dmg"
+          mv "$app" "$RUNNER_TEMP/calculator-dmg/"
+          ln -s /Applications "$RUNNER_TEMP/calculator-dmg/Applications"
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          test "$(plutil -extract CFBundleShortVersionString raw "$RUNNER_TEMP/calculator-dmg/$app/Contents/Info.plist")" = "$version"
+          dmg="dist/RustyCalculator-v${version}-macos-${{ matrix.arch }}.dmg"
+          for attempt in 1 2 3; do
+            hdiutil create -volname RustyCalculator -srcfolder "$RUNNER_TEMP/calculator-dmg" -fs HFS+ -format UDZO -ov "$dmg" && break
+            rm -f "$dmg"
+            sleep 10
+          done
+          test -s "$dmg"
+          hdiutil verify "$dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: RustyCalculator-macos-arm64
-          path: RustyCalculator-macos-arm64.dmg
-
+          name: candidate-macos-${{ matrix.arch }}-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 14
   build-android:
     name: Build Android (.apk)
     runs-on: ubuntu-latest
@@ -115,6 +338,8 @@ jobs:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -164,7 +389,7 @@ jobs:
           CARGO_APK_RELEASE_KEYSTORE_PASSWORD: android
         run: |
           export PATH="$ANDROID_HOME/build-tools/36.0.0:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          cargo apk build --lib --release
+          cargo apk build --lib --release --locked
 
       # cargo-apk deja el APK final firmado (rustycalculator.apk) junto al
       # intermedio sin alinear (rustycalculator-unaligned.apk). Hay que tomar
@@ -177,8 +402,10 @@ jobs:
           BT="$ANDROID_HOME/build-tools/36.0.0"
           APK="$(find target -name '*.apk' ! -name '*unaligned.apk' ! -name '*unsigned.apk' | head -n 1)"
           test -n "$APK"
-          cp "$APK" dist-android/RustyCalculator-android-arm64.apk
-          if ! "$BT/apksigner" verify dist-android/RustyCalculator-android-arm64.apk; then
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          out="dist-android/RustyCalculator-v${version}-android-arm64-debug-candidate.apk"
+          cp "$APK" "$out"
+          if ! "$BT/apksigner" verify "$out"; then
             echo "APK sin firma valida ($APK): se firma con clave de depuración"
             if [ ! -f "$RUNNER_TEMP/debug.keystore" ]; then
               keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -alias androiddebugkey \
@@ -189,31 +416,53 @@ jobs:
             "$BT/zipalign" -f 4 "$APK" dist-android/aligned.apk
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/debug.keystore" \
               --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
-              --out dist-android/RustyCalculator-android-arm64.apk dist-android/aligned.apk
+              --out "$out" dist-android/aligned.apk
           fi
-          "$BT/apksigner" verify dist-android/RustyCalculator-android-arm64.apk
+          "$BT/apksigner" verify --print-certs "$out" | tee candidate-signer.txt
+          expected_debug_cert=$(keytool -exportcert -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          actual_debug_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' candidate-signer.txt | tr '[:upper:]' '[:lower:]')
+          test "$actual_debug_cert" = "$expected_debug_cert"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' candidate-signer.txt)" = 1
+          "$BT/aapt" dump badging "$out" | tee apk-badging.txt
+          code=$(python3 -c 'import sys; m,n,p=map(int,sys.argv[1].split(".")); print((1<<24)|(m<<16)|(n<<8)|p)' "$version")
+          grep "package: name='io.github.rocan2007yt.rustycalculator' versionCode='$code' versionName='$version'" apk-badging.txt
+          if grep -q '^application-debuggable' apk-badging.txt; then echo 'APK manifest is debuggable, not release profile' >&2; exit 1; fi
+          git diff --exit-code -- Cargo.lock
+          grep "native-code: 'arm64-v8a'" apk-badging.txt
+          grep 'launchable-activity:' apk-badging.txt
+          unzip -t "$out"
+          unzip -p "$out" lib/arm64-v8a/librustycalculator.so > "$RUNNER_TEMP/rustycalculator-apk.so"
+          readelf -h "$RUNNER_TEMP/rustycalculator-apk.so" | grep 'Machine:.*AArch64'
+          readelf --dyn-syms --wide "$RUNNER_TEMP/rustycalculator-apk.so" | grep ' android_main$'
           ls -lh dist-android/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RustyCalculator-android-arm64
-          path: dist-android/RustyCalculator-android-arm64.apk
+          name: candidate-android-arm64-apk-debug
+          path: dist-android/*-debug-candidate.apk
+          if-no-files-found: error
+          retention-days: 14
 
-  release:
-    name: Release (adjuntar artefactos al tag)
-    if: startsWith(github.ref, 'refs/tags/v')
+  manifest:
+    name: Verify seven release candidate installers
     needs: [build-windows, build-linux, build-macos, build-android]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: RustyCalculator-*
-          merge-multiple: true
-          path: dist
-
-      - uses: softprops/action-gh-release@v2
+          pattern: candidate-*
+          path: candidate-download
+      - name: Build candidate manifest and installer checksums
+        run: |
+          python3 scripts/test_release_manifest.py
+          python3 scripts/release_manifest.py candidate --root candidate-download \
+            --out candidate-manifest --sha "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@v4
         with:
-          files: dist/*
-          generate_release_notes: true
+          name: candidate-manifest
+          path: candidate-manifest/
+          if-no-files-found: error
+          retention-days: 14

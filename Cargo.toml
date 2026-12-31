@@ -1,6 +1,6 @@
 [package]
 name = "rustycalculator"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Calculadora gráfica en español para Windows, Linux, macOS y Android con Rust, eframe y egui"
@@ -12,7 +12,7 @@ license = "MIT"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# Sin wgpu: el renderer glow (OpenGL ES) funciona en todas las plataformas,
+# Glow (OpenGL ES) es el renderer principal en todas las plataformas,
 # incluidas VMs de Linux sin Vulkan y móviles. Sin "accesskit": es
 # incompatible con android-native-activity (error de compilación de eframe).
 eframe = { version = "0.38", default-features = false, features = [

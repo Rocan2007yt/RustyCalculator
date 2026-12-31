@@ -12,12 +12,17 @@ mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 
 cp "target/release/$BIN_NAME" "$CONTENTS/MacOS/$BIN_NAME"
 cp assets/icon.icns "$CONTENTS/Resources/icon.icns"
+BUILD_INFO="$(vtool -show-build "$CONTENTS/MacOS/$BIN_NAME")"
+MIN_OS="$(printf '%s\n' "$BUILD_INFO" | awk '($1 == "minos" || $1 == "version") && !found {print $2; found=1}')"
+[[ "$MIN_OS" =~ ^[0-9]+([.][0-9]+){1,2}$ ]]
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleExecutable</key>
+    <string>$BIN_NAME</string>
     <key>CFBundleName</key>
     <string>$APP_NAME</string>
     <key>CFBundleDisplayName</key>
@@ -33,7 +38,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>CFBundleIconFile</key>
     <string>icon.icns</string>
     <key>LSMinimumSystemVersion</key>
-    <string>11.0</string>
+    <string>$MIN_OS</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>
@@ -42,6 +47,7 @@ PLIST
 
 # Firma ad-hoc: sin esto, macOS (Apple Silicon) puede negarse a ejecutar
 # el binario. No sustituye a la firma con certificado de desarrollador.
-codesign --force --deep --sign - "$APP_NAME.app" || true
+codesign --force --sign - "$APP_NAME.app"
+codesign --verify --strict "$APP_NAME.app"
 
 echo "Creada $APP_NAME.app"

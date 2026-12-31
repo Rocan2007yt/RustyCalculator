@@ -12,13 +12,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-windows-x64.exe"><img alt="Descargar para Windows" src="https://img.shields.io/badge/DESCARGAR_PARA_WINDOWS-f97316?style=for-the-badge&logo=windows&logoColor=white"></a>
-  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-macos-arm64.dmg"><img alt="Descargar para macOS" src="https://img.shields.io/badge/DESCARGAR_PARA_MACOS-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
-  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-linux-x64"><img alt="Descargar para Linux" src="https://img.shields.io/badge/DESCARGAR_PARA_LINUX-111111?style=for-the-badge&logo=linux&logoColor=white"></a>
-  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest/download/RustyCalculator-android-arm64.apk"><img alt="Descargar para Android" src="https://img.shields.io/badge/DESCARGAR_PARA_ANDROID-111111?style=for-the-badge&logo=android&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest"><img alt="Descargar para Windows" src="https://img.shields.io/badge/DESCARGAR_PARA_WINDOWS-f97316?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest"><img alt="Descargar para macOS" src="https://img.shields.io/badge/DESCARGAR_PARA_MACOS-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest"><img alt="Descargar para Linux" src="https://img.shields.io/badge/DESCARGAR_PARA_LINUX-111111?style=for-the-badge&logo=linux&logoColor=white"></a>
+  <a href="https://github.com/Rocan2007yt/RustyCalculator/releases/latest"><img alt="Descargar para Android" src="https://img.shields.io/badge/DESCARGAR_PARA_ANDROID-111111?style=for-the-badge&logo=android&logoColor=white"></a>
 </p>
 
 # RustyCalculator
+
+Versión de código: **0.3.0**.
 
 Calculadora gráfica multiplataforma (Windows, Linux, macOS y Android) escrita en Rust con **eframe** y **egui**. No necesita internet, no envía datos a ningún sitio y no usa código `unsafe` en los cálculos; Android lo limita al símbolo de entrada y a las referencias de JNI necesarias para el portapapeles.
 
@@ -62,14 +64,23 @@ Cada tecla se procesa una sola vez: los caracteres llegan como eventos de texto 
 
 ## Descargas (Windows, Linux, macOS y Android)
 
-No necesitas compilar nada: cada push a `main` ejecuta **GitHub Actions** (`.github/workflows/build.yml`) y genera artefactos descargables desde la página de ejecuciones:
+Las versiones oficiales están en [GitHub Releases](https://github.com/Rocan2007yt/RustyCalculator/releases/latest). La versión 0.3.0 prepara estos siete instaladores:
 
-- Windows: `RustyCalculator-windows-x64.exe` (ejecutable autónomo con el icono incrustado).
-- Linux: `RustyCalculator-linux-x64` (binario autónomo; dale permiso de ejecución con `chmod +x RustyCalculator-linux-x64`).
-- macOS: `RustyCalculator-macos-arm64.dmg` (contiene `RustyCalculator.app`, Apple Silicon).
-- Android: `RustyCalculator-android-arm64.apk` (firmado con clave de depuración; instalable directamente y se instala como **RustyCalculator**).
+| Plataforma | Instalador |
+|---|---|
+| Windows x64 | `RustyCalculator-v0.3.0-windows-x64-Setup.exe` |
+| Windows x64 portable | `RustyCalculator-v0.3.0-windows-x64-portable.zip` |
+| Linux x64 (Debian/Ubuntu) | `RustyCalculator-v0.3.0-linux-x64.deb` |
+| Linux x64 portable | `RustyCalculator-v0.3.0-linux-x64.AppImage` |
+| macOS Intel | `RustyCalculator-v0.3.0-macos-x64.dmg` |
+| macOS Apple Silicon | `RustyCalculator-v0.3.0-macos-arm64.dmg` |
+| Android ARM64 | `RustyCalculator-v0.3.0-android-arm64.apk` |
 
-Al crear una etiqueta `v*` (p. ej. `v0.1.0`), esos mismos archivos se adjuntan a una **Release**.
+**Validación y firma.** El flujo `.github/workflows/build.yml` genera artefactos de prueba al actualizar una rama `fix/release-v*` o por lanzamiento manual (no publica nada). El APK `-debug-candidate.apk` se compila en modo release pero se firma con una clave de prueba; no es una versión oficial. La publicación es manual desde `main`, utilizando exclusivamente los siete instaladores de un commit y una ejecución validados, firmando el mismo APK con el certificado permanente de ROCANSTUDIO y comprobando los hashes SHA-256 y su contenido. En la primera instalación con el certificado permanente, hay que desinstalar el APK previo si tenía firma de depuración; las actualizaciones siguientes conservan la identidad y firma. El código de versión Android se deriva de la versión Cargo (0.3.0 → 16777984, mayor que 16777472 de la versión anterior).
+
+- El Setup de Windows, creado con [NSIS 3.13](https://nsis.sourceforge.io/License) (licencia zlib/libpng), instala para el usuario actual, crea accesos en el menú Inicio y registra el desinstalador. Conserva los archivos no gestionados por el instalador. Incluye la licencia NSIS.
+- Windows no está firmado con certificado de pago. macOS lleva firma ad hoc, no notarizada. Linux usa el controlador gráfico del sistema.
+- Cada release oficial incluye `SHA256SUMS` y `release-manifest.json` con versión, commit, formatos, tamaños y huellas de los siete archivos.
 
 ## Cómo ejecutarla en modo desarrollo
 
